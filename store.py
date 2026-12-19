@@ -23,6 +23,7 @@ Timestamps dos logs sao ISO8601 UTC ("...Z"). Os limites de escopo (dia/semana/m
 sao calculados em horario LOCAL e convertidos para UTC para comparar como string.
 """
 
+import copy
 import datetime as dt
 import functools
 import glob
@@ -83,7 +84,34 @@ class Store:
         self._lock = threading.RLock()
         self.conn = sqlite3.connect(db_path, check_same_thread=False)
         self.conn.row_factory = sqlite3.Row
+        # Cache das agregacoes pesadas. O /api/state e' pedido a cada ~10 s por
+        # widget, Stream Deck e Miblo, e refazer perfil por hora + historico
+        # custava ~0,4 s de CPU por pedido (o Mac esquentava a toa). `_versao`
+        # sobe sempre que turns ou remote_hours mudam de verdade; com a mesma
+        # versao, o resultado guardado vale.
+        self._versao = 0
+        self._cache = {}
         self._init_schema()
+
+    def _mudou(self):
+        """Os dados de consumo mudaram: as agregacoes guardadas deixam de valer."""
+        self._versao += 1
+
+    def _memo(self, chave, calcular, max_idade=None):
+        """Devolve uma copia do resultado guardado para `chave` se os dados nao
+        mudaram desde o calculo. Com `max_idade` (segundos), o resultado tambem
+        vale por esse tempo mesmo que os dados tenham mudado: serve para medias
+        de todo o historico, que um turno a mais quase nao mexe. Chamar so'
+        dentro do lock."""
+        agora = time.time()
+        guardado = self._cache.get(chave)
+        if guardado is not None:
+            versao, quando, valor = guardado
+            if versao == self._versao or (max_idade and agora - quando < max_idade):
+                return copy.deepcopy(valor)
+        valor = calcular()
+        self._cache[chave] = (self._versao, agora, valor)
+        return copy.deepcopy(valor)
 
     def _init_schema(self):
         c = self.conn
@@ -149,9 +177,9 @@ class Store:
         do banco, e com ele o /api/state). Arquivo que encolheu e' relido do
         zero; INSERT OR IGNORE garante que reler nunca duplica. O parse roda
         FORA do lock; so' a gravacao entra nele."""
-        files = glob.glob(os.path.join(PROJECTS_DIR, "**", "*.jsonl"), recursive=True)
+        files = self._listar_jsonl(PROJECTS_DIR)
         with self._lock:
-            seen = {r["path"]: (r["mtime"], r["size"] or 0, r["offset"] or 0)
+            seen ={r["path"]: (r["mtime"], r["size"] or 0, r["offset"] or 0)
                     for r in self.conn.execute(
                         "SELECT path, mtime, size, offset FROM processed_files")}
         pendentes = []  # (fp, mtime, size, rows, lines, offset_novo, novo)
@@ -186,10 +214,51 @@ class Store:
                 new_files += novo
             science = self._scan_science(cur)
             self.conn.commit()
+            if new_turns or science:
+                self._mudou()
         log(f"[scan] arquivos novos/alterados processados, +{new_turns} turnos, "
             f"~{science} frames do science")
         return {"new_turns": new_turns, "new_files": new_files, "files": len(files),
                 "science_frames": science}
+
+    def _listar_jsonl(self, raiz):
+        """Os mesmos arquivos que glob('**/*.jsonl', recursive=True) acharia
+        (sem nomes ocultos), mas sem reler cada pasta a cada 10 s: a listagem
+        de uma pasta e' reaproveitada enquanto a data dela nao muda. Anexar a
+        um arquivo nao muda a data da pasta; criar, apagar ou renomear muda.
+        Com ~2 mil pastas e ~3 mil arquivos, o glob custava ~75 ms por scan;
+        assim fica no custo de um stat por pasta."""
+        anterior = getattr(self, "_pastas", {})
+        atual, saida, pilha = {}, [], [raiz]
+        while pilha:
+            pasta = pilha.pop()
+            try:
+                marca = os.stat(pasta).st_mtime_ns
+            except OSError:
+                continue
+            item = anterior.get(pasta)
+            if item is None or item[0] != marca:
+                arquivos, subpastas = [], []
+                try:
+                    with os.scandir(pasta) as it:
+                        for e in it:
+                            if e.name.startswith("."):
+                                continue
+                            try:
+                                if e.is_dir():
+                                    subpastas.append(e.path)
+                                elif e.name.endswith(".jsonl"):
+                                    arquivos.append(e.path)
+                            except OSError:
+                                continue
+                except OSError:
+                    continue
+                item = (marca, arquivos, subpastas)
+            atual[pasta] = item
+            saida.extend(item[1])
+            pilha.extend(item[2])
+        self._pastas = atual
+        return saida
 
     def _scan_science(self, cur) -> int:
         """Upsert dos frames do Claude Science na tabela turns (source='science').
@@ -223,6 +292,16 @@ class Store:
                     continue
                 ts = dt.datetime.utcfromtimestamp(
                     f["updated_at"] / 1000).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+                mx = max(mx, f["updated_at"])
+                mid = "science:" + f["id"]
+                # a margem de 60 s rele os ultimos frames a cada scan: so' conta
+                # (e so' invalida o cache das agregacoes) o que mudou de fato
+                atual = cur.execute("""SELECT timestamp, input_tokens,
+                    output_tokens, cache_read, cache_creation, cost
+                    FROM turns WHERE message_id=?""", (mid,)).fetchone()
+                if atual is not None and tuple(atual) == (
+                        ts, f["i"], f["o"], f["cr"], f["cc"], f["cost"]):
+                    continue
                 cur.execute("""INSERT INTO turns
                     (message_id, timestamp, model, input_tokens, output_tokens,
                      cache_read, cache_creation, source, cost)
@@ -234,10 +313,9 @@ class Store:
                         cache_read=excluded.cache_read,
                         cache_creation=excluded.cache_creation,
                         cost=excluded.cost""",
-                    ("science:" + f["id"], ts, f["model"],
+                    (mid, ts, f["model"],
                      f["i"], f["o"], f["cr"], f["cc"], f["cost"]))
                 total += 1
-                mx = max(mx, f["updated_at"])
             cur.execute("""INSERT INTO processed_files(path, mtime, lines)
                 VALUES(?,?,0) ON CONFLICT(path) DO UPDATE SET mtime=?""",
                 (key, mx, mx))
@@ -363,6 +441,7 @@ class Store:
                  cache_read, cache_creation, cost, turns)
                 VALUES (?,?,?,?,?,?,?,?,?,?)""", [(machine, *h) for h in hours])
             self.conn.commit()
+            self._mudou()
         except sqlite3.Error:
             self.conn.rollback()  # nunca deixar so' o DELETE valer
             raise
@@ -375,7 +454,8 @@ class Store:
         sql = "DELETE FROM remote_hours"
         if keep:
             sql += f" WHERE machine NOT IN ({marks})"
-        self.conn.execute(sql, keep)
+        if self.conn.execute(sql, keep).rowcount:
+            self._mudou()
         self.conn.commit()
 
     # --- limites de escopo (LOCAL -> UTC ISO) --------------------------------
@@ -410,6 +490,10 @@ class Store:
         """Total + media por hora ativa, no escopo dado. local_only = so' o que
         rodou nesta maquina (sem as outras maquinas da pasta sincronizada)."""
         lb = self._scope_lower_bound(scope)
+        return self._memo(("scope", scope, local_only, lb, self.local_machine),
+                          lambda: self._scope_summary(scope, local_only, lb))
+
+    def _scope_summary(self, scope, local_only, lb):
         conds, params = [], []
         if lb:
             conds.append("timestamp >= ?"); params.append(lb)
@@ -465,6 +549,9 @@ class Store:
     @_locked
     def total_summary(self) -> dict:
         """Total absoluto da vida toda (rapido, so leitura)."""
+        return self._memo(("total",), self._total_summary)
+
+    def _total_summary(self):
         cur = self.conn.cursor()
         rows = cur.execute(f"""SELECT model, source src,
             SUM(input_tokens) i, SUM(output_tokens) o,
@@ -491,6 +578,9 @@ class Store:
 
     @_locked
     def daily_series(self, days: int = 30):
+        return self._memo(("daily", days), lambda: self._daily_series(days))
+
+    def _daily_series(self, days):
         cur = self.conn.cursor()
         rows = cur.execute(f"""SELECT strftime('%Y-%m-%d', timestamp, 'localtime') d,
             model, source src,
@@ -513,7 +603,13 @@ class Store:
 
     @_locked
     def hour_of_day_avg(self):
-        """Media de tokens por hora-do-dia (local), para grafico de perfil."""
+        """Media de tokens por hora-do-dia (local), para grafico de perfil.
+        E' a media de TODO o historico: um turno novo quase nao a mexe, entao
+        vale por ate' 15 min mesmo com dado novo (era a conta mais cara do
+        /api/state, feita uma vez por conta a cada pedido)."""
+        return self._memo(("hora_do_dia",), self._hour_of_day_avg, max_idade=900)
+
+    def _hour_of_day_avg(self):
         cur = self.conn.cursor()
         rows = cur.execute("""SELECT
             CAST(strftime('%H', timestamp, 'localtime') AS INTEGER) hh,

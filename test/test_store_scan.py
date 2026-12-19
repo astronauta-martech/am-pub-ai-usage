@@ -58,6 +58,27 @@ with open(fp, "w", encoding="utf-8") as f:
 r = st.scan()
 check(r["new_turns"] == 1 and st.conn.execute("SELECT COUNT(*) FROM turns").fetchone()[0] == 5, "arquivo encolheu: relido do zero, so' 'e' e' nova")
 
+# cache das agregacoes: repete enquanto nada muda, atualiza quando entra turno
+geral = st.scope_summary("geral")
+check(geral["total_turns"] == 5, "historico geral conta os 5 turnos")
+geral["total_turns"] = 999  # quem recebe pode mexer: o guardado nao muda
+check(st.scope_summary("geral")["total_turns"] == 5, "cache devolve copia, nao o objeto guardado")
+versao = st._versao
+check(st.scan()["new_turns"] == 0 and st._versao == versao, "scan sem novidade nao invalida o cache")
+# pasta nova criada depois que a listagem ja foi guardada (sessao nova)
+os.makedirs(os.path.join(tmp, "projects", "p2", "sub"))
+fp_extra = os.path.join(tmp, "projects", "p2", "sub", "extra.jsonl")
+with open(fp_extra, "w", encoding="utf-8") as f:
+    f.write(turno("f") + "\n")
+st.scan()
+check(st.scope_summary("geral")["total_turns"] == 6, "turno novo (em pasta nova) aparece no historico na hora")
+check(st.total_summary()["total_turns"] == 6, "total da vida toda tambem atualiza")
+st.replace_remote("outra", [["2026-10-20T12", "claude-opus-5-5", "code", 1, 1, 0, 0, None, 3]])
+check(st.scope_summary("geral")["total_turns"] == 9, "consumo de outra maquina invalida o cache")
+st.drop_remote_except([])
+check(st.scope_summary("geral")["total_turns"] == 6, "maquina removida sai do historico")
+os.remove(fp_extra)  # o resto do teste conta so' o arquivo s.jsonl
+
 # _parse_file nao depende do store
 rows, n, offset = store_mod.Store._parse_file(fp, 0)
 check(len(rows) == 2 and offset == os.path.getsize(fp), "_parse_file devolve linhas e offset")
