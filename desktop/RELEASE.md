@@ -1,3 +1,7 @@
+## Novidades da 5.0.1
+
+- **Painel mais leve.** O painel passou a guardar os totais já calculados e só refaz a conta quando entra consumo novo. Antes, cada atualização do widget, do Stream Deck ou do app de mesa recalculava todo o histórico. Num Mac com 170 mil registros, o painel parado caiu de cerca de 14% para menos de 1% de um núcleo do processador. Os números mostrados continuam os mesmos.
+
 ## Novidades da 5.0
 
 - **Várias contas.** Conecte quantas contas do Claude precisar e dê um nome a cada uma. Cada conta tem o próprio login e os próprios limites de 5 horas, 7 dias e por modelo. O login abre no navegador padrão ou vira um link para colar no perfil do navegador logado naquela conta.

@@ -71,6 +71,10 @@ O número da versão é o mesmo em todas elas (arquivo [`VERSION`](VERSION)).
 O consumo de tokens é sempre medido nos registros deste computador. As janelas
 de limite são da conta e já somam todas as máquinas.
 
+**5.0.1:** painel mais leve. O painel guarda os totais já calculados e só refaz
+a conta quando entra consumo novo; parado, caiu de cerca de 14% para menos de
+1% de um núcleo do processador. Os números mostrados continuam os mesmos.
+
 ## Fontes de dados
 
 Ele junta duas fontes:

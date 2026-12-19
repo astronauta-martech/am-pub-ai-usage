@@ -86,7 +86,7 @@ class Store:
         self.conn.row_factory = sqlite3.Row
         # Cache das agregacoes pesadas. O /api/state e' pedido a cada ~10 s por
         # widget, Stream Deck e Miblo, e refazer perfil por hora + historico
-        # custava ~0,4 s de CPU por pedido (o Mac esquentava a toa). `_versao`
+        # custava ~0,4 s de CPU por pedido, sem nada ter mudado. `_versao`
         # sobe sempre que turns ou remote_hours mudam de verdade; com a mesma
         # versao, o resultado guardado vale.
         self._versao = 0
