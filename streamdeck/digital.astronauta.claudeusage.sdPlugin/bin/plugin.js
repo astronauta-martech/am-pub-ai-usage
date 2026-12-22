@@ -235,7 +235,7 @@ function fmtClock(iso) {
  * Estado "sem dado", com o motivo. Nunca deixa a tecla em branco.
  */
 function offlineView(label) {
-  const why = !latest ? "painel" : latest.auth_connected === false ? "reconectar" : "sem dado";
+  const why = !latest ? "painel" : "sem leitura";
   const value = !latest ? "OFF" : "--";
   return { kind: "plain", label, value, sub: why, level: "offline", pct: null };
 }
@@ -266,7 +266,8 @@ function windowView(key) {
 
   const used = win.utilization;
   const proj = typeof win.projected === "number" ? win.projected : null;
-  const stale = latest.auth_connected === false;
+  const ts = Date.parse(latest.snapshot_ts);
+  const stale = Number.isFinite(ts) && Date.now() - ts > 900000;
   const shown = Math.round(displayPct(used));
 
   // Cor sempre pelo projetado — e o que muda decisao, nao o valor atual.
@@ -280,7 +281,7 @@ function windowView(key) {
     kind: "pct",
     label: meta.short,
     value: `${shown}%${stale ? "!" : ""}`,
-    sub: stale ? "desconectado" : bits.join("  "),
+    sub: stale ? V5.idade(latest.snapshot_ts) : bits.join("  "),
     level,
     pct: shown,
     barPct: proj === null ? shown : Math.round(displayPct(proj)),
@@ -594,7 +595,7 @@ function render(context) {
       const ic = icons.get(id);
       if (acc && acc.app && (!ic || ic.app !== acc.app)) fetchIcon(id, acc.app);
       if (acc && ic && ic.uri && ic.app === acc.app) {
-        const ok = acc.provider === "codex" ? acc.connected : acc.has_token && acc.connected !== false;
+        const ok = !!acc.connected;
         setImage(context, V5.appKeySvg(v, ic.uri, ok));
         setTitle(context, "");
         return;

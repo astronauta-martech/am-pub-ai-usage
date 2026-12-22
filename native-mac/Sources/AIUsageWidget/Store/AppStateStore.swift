@@ -133,7 +133,9 @@ final class AppStateStore: ObservableObject {
                 label: q.label,
                 percent: q.utilization,
                 status: q.status,
-                resetText: Formatting.resetText(from: q.resetsAt),
+                resetText: Formatting.isStale(q.snapshotTs ?? state?.snapshotTs)
+                    ? Formatting.ageText(q.snapshotTs ?? state?.snapshotTs)
+                    : Formatting.resetText(from: q.resetsAt),
                 // frescor por item: o snapshot do Codex tem ritmo próprio
                 isStale: Formatting.isStale(q.snapshotTs ?? state?.snapshotTs ?? state?.generatedAt),
                 projected: q.projected,
@@ -214,7 +216,7 @@ final class AppStateStore: ObservableObject {
             return err
         }
         if state?.authConnected == false {
-            return "Conta desconectada -- abra o painel completo pra reconectar."
+            return "Limite do Claude ainda sem leitura. Abra o painel completo."
         }
         if state?.extraUsage?.burning == true {
             return "Claude usando créditos extras"

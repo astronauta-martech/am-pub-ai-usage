@@ -69,7 +69,7 @@ class AccountManager:
 
     def _defaults(self):
         return [
-            {"id": PRINCIPAL, "provider": "claude", "name": "Claude 1", "app": None},
+            {"id": PRINCIPAL, "provider": "claude", "name": "Claude", "app": None},
             {"id": CODEX, "provider": "codex", "name": "ChatGPT", "app": None},
         ]
 

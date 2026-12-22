@@ -1,67 +1,37 @@
-html.is-widget, html.is-widget body, html.is-widget #root { margin:0; min-height:100%; background:transparent; color:#ecf0f5; font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif; color-scheme:dark; }
-html.is-widget body { min-width:360px; }
-.aw-shell { min-height:100vh; display:grid; place-items:center; padding:6px; box-sizing:border-box; }
-.aw-widget { width:100%; max-width:700px; background:#101720; border:1px solid #2a3541; border-radius:18px; padding:12px; box-sizing:border-box; box-shadow:0 8px 24px #0003; }
-.aw-widget button { font:inherit; color:inherit; cursor:pointer; }
-.aw-widget button:focus-visible { outline:2px solid #ecf0f5; outline-offset:3px; }
-.aw-header { display:flex; align-items:center; justify-content:space-between; gap:10px; margin-bottom:7px; }
-.aw-brand { display:flex; align-items:center; gap:10px; border:0; padding:0; background:none; text-align:left; }
-.aw-brand img { width:24px; height:24px; }
-.aw-brand span { display:grid; gap:2px; }
-.aw-brand strong { font-size:14px; letter-spacing:-.3px; }
-.aw-brand small { font-size:10px; color:#8e9cad; }
-.aw-controls { display:flex; align-items:center; gap:5px; }
-.aw-controls button { background:transparent; border:0; border-radius:6px; width:28px; height:28px; font-size:18px; color:#acb8c8; }
-.aw-controls button:hover { background:#273442; }
-.aw-live { font-size:10px; color:#8e9cad; margin-right:6px; }
-.aw-live::before { content:'●'; margin-right:5px; }
-.aw-live[data-fresh=true]::before { color:#45d6aa; }
-.aw-accounts { display:grid; grid-template-columns:1fr 1fr; gap:12px; }
-.aw-widget .aw-account { display:block; min-width:0; border:1px solid #293541; border-top:2px solid var(--accent); background:#151f29; border-radius:11px; padding:11px; text-align:left; transition:background .15s; }
-.aw-account:hover { background:#1b2733; }
-.aw-account-name { display:flex; justify-content:space-between; align-items:center; color:var(--accent); font-size:12px; font-weight:650; margin-bottom:5px; }
-.aw-account-arrow { color:#8291a3; font-size:15px; }
-/* Uma cota por linha, empilhadas. Antes eram colunas lado a lado com o
-   numero em 32px: cabia enquanto eram duas, mas o backend passou a mandar
-   as janelas por modelo (Fable) e as tres medicoes do Codex, e ai
-   transbordava a janela de 640x350 do app de mesa. Em linha, o cartao
-   aguenta quantas janelas vierem. */
-.aw-quotas { display:flex; flex-direction:column; gap:5px; min-height:0; }
-.aw-quota { min-width:0; display:grid; grid-template-columns:1fr auto; align-items:baseline; column-gap:8px; }
-.aw-period { grid-column:1; font-size:10px; color:#a3b0c0; }
-.aw-value { grid-column:2; font-size:16px; font-weight:650; letter-spacing:-.3px; line-height:1.1; white-space:nowrap; font-variant-numeric:tabular-nums; }
-.aw-value small { display:none; }
-.aw-track { grid-column:1 / -1; display:block; height:4px; background:#2c3845; border-radius:3px; overflow:hidden; margin:3px 0 2px; }
-.aw-track i { display:block; height:100%; border-radius:3px; }
-.aw-reset { grid-column:1 / -1; font-size:9px; color:#9bacbe; white-space:nowrap; }
-.aw-quota[data-stale=true] .aw-value { color:#a3adba; }
-.aw-empty { display:grid; align-content:center; gap:8px; }
-.aw-empty strong { font-size:13px; font-weight:500; }
-.aw-empty span { font-size:11px; color:#9bacbe; }
-.aw-burn { border-top:1px solid #2a3541; padding-top:5px; margin-top:5px; display:flex; justify-content:space-between; align-items:center; gap:6px; font-size:10px; color:#9bacbe; }
-.aw-burn strong { color:#e5ecf5; font-size:12px; font-weight:600; white-space:nowrap; }
-.aw-burn small { font-size:9px; font-weight:400; color:#9bacbe; }
-.aw-footer { margin-top:7px; display:flex; justify-content:space-between; align-items:center; gap:8px; font-size:10px; color:#8e9cad; }
-.aw-footer button { border:0; background:none; white-space:nowrap; color:#c8d6e5; padding:3px 0; font-size:11px; }
-.aw-alert { color:#ffae73; }
-/* Janela estreita (app de mesa em 440px): tudo encolhe junto para caber as
-   6 cotas em 350px de altura sem barra de rolagem. */
+/* Janelinha. Mesmas cores do painel (app.css); uma linha por conta, para caber
+   em 640x350 e em 440x350 com tres contas. Passou disso, so' a lista rola. */
+html.is-widget, html.is-widget body, html.is-widget #root { margin:0; height:100%; background:transparent; }
+html.is-widget body { min-width:320px; color:var(--tinta); font:13px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI Variable Text","Segoe UI",Roboto,sans-serif; -webkit-font-smoothing:antialiased; }
+.aw-shell { height:100%; padding:6px; box-sizing:border-box; }
+.aw-widget { display:flex; flex-direction:column; max-width:720px; max-height:100%; margin:0 auto; background:var(--fundo); border:1px solid var(--fio); border-radius:12px; box-sizing:border-box; overflow:hidden; }
+.aw-widget button { font:inherit; color:inherit; background:none; border:0; padding:0; cursor:pointer; }
+.aw-widget button:focus-visible { outline:2px solid var(--acao); outline-offset:-2px; border-radius:6px; }
+.aw-widget small { font-size:11px; color:var(--suave); }
+.aw-widget strong { font-weight:600; }
+.aw-header,.aw-footer { flex:none; display:flex; align-items:center; justify-content:space-between; gap:12px; padding:9px 16px; }
+.aw-brand { display:flex; align-items:center; gap:8px; } .aw-brand img { width:18px; height:18px; }
+.aw-controls { display:flex; gap:2px; margin-right:-6px; }
+.aw-widget .aw-controls button { width:26px; height:24px; font-size:16px; line-height:1; color:var(--suave); border-radius:6px; }
+.aw-widget .aw-controls button:hover { background:var(--toque); color:var(--tinta); }
+.aw-accounts { flex:0 1 auto; min-height:0; overflow-y:auto; border-block:1px solid var(--fio); }
+.aw-widget .aw-account { display:grid; grid-template-columns:132px minmax(0,1fr); gap:20px; align-items:start; width:100%; padding:11px 16px; text-align:left; box-sizing:border-box; }
+.aw-account + .aw-account { border-top:1px solid var(--fio) !important; }
+.aw-widget .aw-account:hover { background:var(--toque); }
+.aw-nome { display:grid; min-width:0; } .aw-nome strong { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.aw-nome strong::before { content:''; display:inline-block; width:8px; height:8px; border-radius:2px; background:var(--prov); margin-right:7px; }
+.aw-quotas { display:grid; grid-auto-flow:column; grid-auto-columns:minmax(0,1fr); gap:18px; }
+.aw-quota { display:block; min-width:0; } .aw-quota small { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.aw-topo { display:flex; justify-content:space-between; align-items:baseline; gap:6px; color:var(--suave); font-size:12px; white-space:nowrap; }
+.aw-topo strong { font-size:16px; line-height:1.2; color:var(--tinta); font-variant-numeric:tabular-nums; }
+.aw-trilho { display:block; height:4px; margin:4px 0 3px; border-radius:2px; background:var(--trilho); overflow:hidden; }
+.aw-trilho i { display:block; height:100%; border-radius:2px; background:var(--nivel,var(--prov)); }
+.aw-empty { margin:0; font-size:12px; color:var(--suave); } p.aw-empty { padding:16px; }
+.aw-footer { font-size:12px; color:var(--suave); }
+.aw-widget .aw-footer button { color:var(--acao); white-space:nowrap; }
+.aw-widget .aw-footer button:hover { text-decoration:underline; text-underline-offset:3px; }
 @media(max-width:500px) {
-  .aw-shell { padding:5px; }
-  .aw-widget { padding:11px; }
-  .aw-header { margin-bottom:8px; }
-  .aw-brand img { width:28px; height:28px; }
-  .aw-brand strong { font-size:15px; }
-  .aw-brand small { display:none; }
-  .aw-accounts { gap:8px; }
-  .aw-widget .aw-account { padding:10px; }
-  .aw-account-name { margin-bottom:7px; }
-  .aw-quotas { gap:6px; }
-  .aw-value { font-size:17px; }
-  .aw-live { display:none; }
-  .aw-burn { flex-wrap:wrap; padding-top:6px; margin-top:6px; }
-  .aw-footer { margin-top:8px; }
-  .aw-footer span { max-width:52%; }
+  .aw-header,.aw-footer { padding:7px 14px; }
+  .aw-widget .aw-account { grid-template-columns:minmax(0,1fr); gap:3px; padding:8px 14px; }
+  .aw-nome { display:flex; justify-content:space-between; align-items:baseline; gap:10px; } .aw-nome small { flex:none; }
+  .aw-quotas { gap:14px; }
 }
-
-@media(max-width:500px) { .aw-reset { font-size:9px; } }

@@ -70,7 +70,7 @@ struct WidgetPanelView: View {
             AccountCardView(title: card.name, color: color(card.provider),
                             quotas: visible(card.quotas),
                             burnText: card.provider == "codex" ? store.codexBurnText : store.claudeBurnText,
-                            subtitle: card.connected ? card.subtitle : "Conecte no painel completo")
+                            subtitle: card.connected ? card.subtitle : "Sem leitura ainda")
         }
     }
 

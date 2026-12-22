@@ -178,18 +178,39 @@ class CodexUsage:
                 if not previous or (timestamp or "") > (previous[0] or ""):
                     ultimos[key] = (timestamp, rate)
 
+        return [self._limite(t, r) for t, r in
+                sorted(ultimos.values(), key=lambda p: p[0] or "", reverse=True)]
+
+    @staticmethod
+    def _limite(timestamp, rate):
         def window(data):
             if not data:
                 return None
             return {"used_percent": data.get("used_percent"),
                     "window_minutes": data.get("window_minutes"),
                     "resets_at": _reset_iso(data.get("resets_at"))}
-        return [{"id": rate.get("limit_id"), "name": rate.get("limit_name"),
-                 "plan_type": rate.get("plan_type"),
-                 "primary": window(rate.get("primary")),
-                 "secondary": window(rate.get("secondary")),
-                 "credits": rate.get("credits"), "snapshot_ts": timestamp}
-                for timestamp, rate in sorted(ultimos.values(), key=lambda p: p[0] or "", reverse=True)]
+        return {"id": rate.get("limit_id"), "name": rate.get("limit_name"),
+                "plan_type": rate.get("plan_type"),
+                "primary": window(rate.get("primary")),
+                "secondary": window(rate.get("secondary")),
+                "credits": rate.get("credits"), "snapshot_ts": timestamp}
+
+    def _limites_antigos(self, horas, passo_s=900):
+        """O que o Codex anotou nas ultimas horas, uma leitura a cada 15 min por
+        limite: na primeira vez, o grafico ja nasce preenchido."""
+        corte = dt.datetime.now(dt.timezone.utc) - dt.timedelta(hours=horas)
+        with self._lock:
+            pares = sorted(((t, r) for _, rec in self._files.values()
+                            if rec.get("model_provider") == "openai" for t, r in rec["limits"] if t),
+                           key=lambda p: p[0])
+        ultimo, out = {}, {}
+        for t, r in pares:
+            quando, lid = _parse_iso(t), r.get("limit_id")
+            if not quando or quando < corte or (lid in ultimo and (quando - ultimo[lid]).total_seconds() < passo_s):
+                continue
+            ultimo[lid] = quando
+            out.setdefault(t, []).append(self._limite(t, r))
+        return [(t, json.dumps(ls)) for t, ls in out.items()]
 
     def record_limits(self):
         """Guarda no banco o limite novo que apareceu nos registros, para o
@@ -201,9 +222,12 @@ class CodexUsage:
         stamp = max(l["snapshot_ts"] or "" for l in limits)
         if not stamp or stamp == self._last_limit_ts:
             return
+        primeira = self._last_limit_ts is None
         self._last_limit_ts = stamp
         corte = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=90)).isoformat()
         with sqlite3.connect(self._snapshot_path) as db:
+            if primeira and not db.execute("SELECT 1 FROM codex_limits LIMIT 1").fetchone():
+                db.executemany("INSERT OR REPLACE INTO codex_limits VALUES (?, ?)", self._limites_antigos(48))
             db.execute("INSERT OR REPLACE INTO codex_limits VALUES (?, ?)", (stamp, json.dumps(limits)))
             db.execute("DELETE FROM codex_limits WHERE ts < ?", (corte,))
 

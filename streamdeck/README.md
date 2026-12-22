@@ -79,8 +79,8 @@ por compatibilidade com perfis antigos.
 | Na tela | Significa | O que fazer |
 | --- | --- | --- |
 | `OFF` | o painel não está rodando | `python main.py` |
-| `--` + "reconectar" | painel de pé, conta sem token válido | `python auth.py login` |
-| `12%!` | dado antigo, de antes da conta desconectar | reconectar a conta |
+| `--` + "sem leitura" | o painel ainda não achou o limite desta conta | usar o Claude ou o Codex neste computador |
+| `12%!` + "lido há 3h" | leitura com mais de 15 minutos | nada: atualiza sozinho no próximo uso |
 
 ## Testar sem o hardware
 
@@ -108,8 +108,8 @@ O perfil `AI Usage (SD+).streamDeckProfile` usa as 8 teclas e os 4 encoders:
 | Totais | Tokens combinados, separados e retorno das assinaturas |
 
 Laranja identifica Claude; verde identifica Codex. Cotas >=90% ficam vermelhas;
-`!` e cinza indicam snapshot antigo ou erro de consulta. Um problema no login
-Claude não desconecta a exibição do Codex. O plugin não cria uma janela Codex de
+`!` e cinza indicam leitura com mais de 15 minutos. A falta de leitura de uma
+conta não afeta as outras. O plugin não cria uma janela Codex de
 5h quando a conta só fornece 7d. Spark sem dados mostra `--`.
 
 Retorno = equivalência de API dividida por assinatura + extras informados. Usa

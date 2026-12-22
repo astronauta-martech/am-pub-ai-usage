@@ -50,7 +50,7 @@ jobs:
           npm --prefix web run build
           python test/test_codex_usage.py
           python test/test_codex_pricing.py
-          python test/test_rate_limit.py
+          python test/test_limits.py
           python test/test_accounts.py
           node streamdeck/test/unified.js
           node streamdeck/test/fake_sd.js

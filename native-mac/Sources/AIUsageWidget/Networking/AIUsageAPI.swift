@@ -34,10 +34,4 @@ enum AIUsageAPI {
         decoder.keyDecodingStrategy = .convertFromSnakeCase
         return try decoder.decode(RefreshResult.self, from: data)
     }
-
-    /// GET /auth/start -- o backend abre o navegador e captura o callback;
-    /// o app nativo não tem OAuth próprio.
-    static func startAuth() async throws {
-        _ = try await URLSession.shared.data(from: baseURL.appendingPathComponent("auth/start"))
-    }
 }

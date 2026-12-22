@@ -65,7 +65,7 @@
         let msg; try { msg = JSON.parse(evt.data); } catch { return; }
         if (msg.event !== 'sendToPropertyInspector' || !msg.payload) return;
         const p = msg.payload;
-        const contas = (p.contas || []).map(c => ({ id: c.id, name: `${c.name} · ${c.provider === 'claude' ? 'Claude' : 'ChatGPT'}${c.connected ? '' : ' (desconectada)'}` }));
+        const contas = (p.contas || []).map(c => ({ id: c.id, name: `${c.name} · ${c.provider === 'claude' ? 'Claude' : 'ChatGPT'}${c.connected ? '' : ' (sem leitura)'}` }));
         setOptions(document.getElementById('accountId'), contas.length ? contas : [{ id: 'principal', name: p.online ? 'nenhuma conta' : 'painel desligado' }], settings.accountId || 'principal');
         setOptions(document.getElementById('window'), p.janelas || [], settings.window || 'five_hour');
         setOptions(document.getElementById('component'), p.componentes || [], settings.component || 'gpu');

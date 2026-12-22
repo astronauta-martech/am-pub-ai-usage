@@ -58,6 +58,14 @@ function resetText(iso, now) {
   return `${Math.floor(h)}h ${String(Math.floor((h % 1) * 60)).padStart(2, '0')}m`;
 }
 
+/** De quando e' a leitura. O aplicativo do Claude anota o limite de tempos em
+ *  tempos, entao numero de horas atras e' normal: a tecla diz a idade. */
+function idade(iso, now = Date.now()) {
+  const min = Math.floor((now - Date.parse(iso)) / 60000);
+  if (!Number.isFinite(min)) return 'sem leitura';
+  return min < 60 ? `lido há ${min}min` : min < 2880 ? `lido há ${Math.floor(min / 60)}h` : `lido há ${Math.floor(min / 1440)}d`;
+}
+
 function quotaView(state, settings, now = Date.now()) {
   const off = (label, value, sub) => ({ label, value, sub, level: 'offline' });
   if (!state) return off('PAINEL', 'OFF', 'localhost');
@@ -69,8 +77,7 @@ function quotaView(state, settings, now = Date.now()) {
   const name = shortName(acc.name, 9);
   const winShort = winMeta[0] === 'model' && q ? shortName((q.product || q.label || 'MODELO').split(' ')[0], 7) : winMeta[1];
   const label = `${winShort} · ${name}`;
-  if (acc.provider === 'claude' && !acc.has_token) return { ...off(label, '--', 'conectar conta'), accent: color };
-  if (!q || !num(q.utilization)) return { ...off(label, '--', 'sem dados'), accent: color };
+  if (!q || !num(q.utilization)) return { ...off(label, '--', 'sem leitura'), accent: color };
   const used = q.utilization;
   const stale = !q.snapshot_ts || now - Date.parse(q.snapshot_ts) > 15 * 60000;
   const mode = QUOTA_MODES[((settings.mode | 0) % QUOTA_MODES.length + QUOTA_MODES.length) % QUOTA_MODES.length];
@@ -83,7 +90,7 @@ function quotaView(state, settings, now = Date.now()) {
     return { ...base, value: `${Math.round(p)}%${bang}`, sub: 'projeção no reset', pct: Math.min(100, p), level: stale ? 'offline' : p >= 100 ? 'danger' : 'safe' };
   }
   if (mode === 'reset') return { ...base, value: resetText(q.resets_at, now), sub: `reset · ${Math.round(used)}% usado` };
-  return { ...base, value: `${Math.round(used)}%${bang}`, sub: stale ? 'dado antigo' : `usado · ${resetText(q.resets_at, now)}` };
+  return { ...base, value: `${Math.round(used)}%${bang}`, sub: stale ? idade(q.snapshot_ts, now) : q.resets_at ? `usado · ${resetText(q.resets_at, now)}` : 'usado' };
 }
 
 function appView(state, settings) {
@@ -91,7 +98,7 @@ function appView(state, settings) {
   const acc = findAccount(state, settings.accountId || 'principal');
   if (!acc) return { label: 'APP', value: '--', sub: 'escolha a conta', level: 'offline' };
   const color = COLORS[acc.provider] || COLORS.claude;
-  const ok = acc.provider === 'codex' ? acc.connected : acc.has_token && acc.connected !== false;
+  const ok = !!acc.connected;
   return {
     label: shortName(acc.name, 12), value: 'ABRIR',
     sub: acc.app_name ? shortName(acc.app_name, 16).toLowerCase() : 'sem app definido',
@@ -188,4 +195,4 @@ function hwView(hw, settings) {
   return v;
 }
 
-module.exports = { appKeySvg, COMPONENTS, COMPONENT_NAME, WINDOWS, QUOTA_MODES, quotaView, appView, hwView, hwViews, pickQuota, accountsOf };
+module.exports = { idade, appKeySvg, COMPONENTS, COMPONENT_NAME, WINDOWS, QUOTA_MODES, quotaView, appView, hwView, hwViews, pickQuota, accountsOf };

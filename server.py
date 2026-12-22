@@ -558,7 +558,12 @@ def le_aplicativos(log=print):
         chave = (a["ts"], dona["id"] if dona else None, a.get("plan"))
         if _apps_vistos.get(a["org"]) == chave:
             continue
-        acc = registra_limite(a, a["windows"], a["ts"], "app", log)
+        # todas as guardadas, nao so' a ultima: o grafico de 48 horas ja nasce
+        # preenchido, e nada se perde se o painel ficou fechado
+        for ts, janelas in a["samples"]:
+            acc = registra_limite(a, janelas, ts, "app", log)
+            if acc is None:
+                break
         _apps_vistos[a["org"]] = (a["ts"], acc["id"] if acc else None, a.get("plan"))
     return achadas
 
@@ -567,7 +572,8 @@ def fontes_encontradas():
     """Contas vistas neste computador, para a pessoa ligar a um nome."""
     out = {}
     for a in limits.from_apps():
-        out[a["org"]] = {"org": a["org"], "app": a["app"], "email": None}
+        out[a["org"]] = {"org": a["org"], "app": a["app"], "email": None,
+                         "week": (a["windows"].get("seven_day") or {}).get("utilization")}
     p = limits.terminal_profile()
     if p:
         out.setdefault(p["org"], {"org": p["org"], "app": "Terminal", "email": None})

@@ -22,6 +22,7 @@ Só o widget flutuante (cartões Claude + Codex, quotas, ritmo de queima) e o
 item de menu bar. O painel completo (gráficos, histórico, heatmap) continua
 sendo só a versão web, aberta no navegador pelo botão "Painel completo".
 
-Login/reconexão de conta também não é feito aqui — se `auth_connected` vier
-`false`, o footer avisa e o botão abre o painel web, que já sabe reconectar.
+Não há login em lugar nenhum: o painel lê o limite dos registros do próprio
+computador. Se ainda não houver leitura, o rodapé avisa e o menu "Contas e
+limites…" abre o painel web.
 

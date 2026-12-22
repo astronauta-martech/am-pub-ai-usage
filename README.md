@@ -1,25 +1,55 @@
 # AI Usage
 
-Um painel local que acompanha separadamente a assinatura Claude e a assinatura
-ChatGPT usada pelo Codex. Além do quanto você já consumiu, ele mostra **onde o
-consumo vai chegar até o reset** se o ritmo continuar, e a partir disso responde
-se dá para usar um modelo mais pesado agora ou se é hora de segurar.
+Um painel que roda no seu computador e mostra quanto ainda dá para usar do Claude
+e do ChatGPT (Codex), sem login e sem senha. Ele também estima **onde o consumo
+vai chegar até a renovação** e, com isso, responde se dá para usar um modelo mais
+pesado agora.
 
 Criado por [Eduardo Campos](https://github.com/eueduardocampos), conselheiro da Astronauta Martech, para quem quiser usar, de graça.
 
-## Sobre
+![Painel do AI Usage com o limite de cada conta](docs/painel.png)
 
-Claude e Codex no mesmo painel: cotas em uso no topo, tokens separados por
-plataforma, ritmo por modelo e comparação do consumo com o custo das assinaturas.
+*Os prints usam dados inventados.*
+
+## Sem login
+
+O AI Usage não pede sua conta, não abre tela de login e não lê senha nem chave de
+acesso. Ele lê só o que o Claude e o Codex já registram no seu computador:
+
+| De onde vem | O que informa | O que você faz |
+| --- | --- | --- |
+| **Aplicativo do Claude** | Quanto foi usado em 5 horas e em 7 dias, por conta | Nada, é automático |
+| **Claude Code no terminal** | O mesmo, com o horário de renovação, a cada resposta | Clica em **Ligar** no painel, uma vez |
+| **Codex** (aplicativo ou terminal) | Limite, renovação e plano do ChatGPT | Nada, é automático |
+| **Registros das conversas** | Quantidade de tokens, por modelo e horário | Nada, é automático |
+
+O que cada fonte não dá:
+
+- O aplicativo do Claude anota o limite de tempos em tempos. O número pode ter
+  algumas horas, e o painel mostra de quando ele é. O aplicativo também não
+  informa quando o limite renova.
+- O limite semanal de um modelo específico e os créditos extras não aparecem em
+  nenhum desses registros. Para eles, veja a tela de uso do próprio Claude.
+- O histórico do aplicativo não é um recurso documentado pela Anthropic e pode
+  mudar. O do terminal é: é a
+  [linha de status](https://code.claude.com/docs/en/statusline) do Claude Code.
+- Conversa comum, imagem, voz e arquivo enviado não entram na contagem de tokens.
+
+Ao clicar em **Ligar**, o painel acrescenta uma linha de status nas configurações
+do Claude Code (`~/.claude/settings.json`). Se você já usa uma, ela continua
+funcionando. Antes de mexer, ele guarda uma cópia ao lado, e **Desligar** devolve
+como estava.
+
+> **Projeto não oficial.** Não tem relação com a Anthropic, a OpenAI ou a Elgato.
+> Use por sua conta e risco.
 
 ### As superfícies
 
-Todas leem o mesmo backend local (`localhost:8090`); nenhuma consulta as contas
-por conta própria.
+Todas leem o mesmo backend local (`localhost:8090`); nenhuma entra em conta.
 
 | Superfície | O que é | Como abre |
 | --- | --- | --- |
-| **Backend + painel** | Coleta as cotas, guarda o histórico e serve a interface completa | `python3 main.py` → http://localhost:8090 |
+| **Backend + painel** | Lê os registros, guarda o histórico e serve a interface completa | `python3 main.py` → http://localhost:8090 |
 | **Widget** | Versão enxuta com as cotas e o ritmo, para deixar de canto | http://localhost:8090/widget |
 | **App de mesa** | Mac, Windows e Linux: o widget numa janela flutuante, com o motor embutido (não precisa de Python) | instalador da [página de releases](https://github.com/eueduardocampos/ai-usage/releases) |
 | **App nativo do macOS** | Item na barra de menu com os números em texto, mais o widget em três formatos | `native-mac/` (veja [App nativo do macOS](#app-nativo-do-macos)) |
@@ -27,126 +57,44 @@ por conta própria.
 
 O número da versão é o mesmo em todas elas (arquivo [`VERSION`](VERSION)).
 
-![Painel unificado com cotas Claude e Codex, tokens e retorno das assinaturas](docs/painel.png)
+![Consumo por dia, por horário e retorno de cada assinatura](docs/comparativo.png)
 
-*Interface atual com dados demonstrativos. Cada instalação consulta suas próprias contas.*
-
-![Comparativo de consumo e heatmap das duas plataformas](docs/comparativo.png)
-
-*Claude em laranja e Codex em verde, na mesma escala de tokens.*
+*Claude em laranja e ChatGPT em verde, em todas as telas.*
 
 ![Perfil Consumo de IA para Stream Deck Plus](docs/streamdeck.png)
 
-*Prévia renderizada das oito teclas e quatro dials; valores demonstrativos.*
+## Novidades da 6.0
 
-## Novidades da 5.0
+- **Sem login.** O limite vem dos registros do próprio computador. A conexão de
+  conta das versões anteriores deixou de existir. Se você usou uma delas, o
+  painel mostra um botão para apagar o login guardado.
+- **Contas reconhecidas sozinhas.** Cada conta do Claude usada no computador
+  aparece no painel, inclusive as cópias do aplicativo feitas no Parall. Você só
+  dá nome e valor da assinatura.
+- **Visual novo**, claro ou escuro, no computador e no celular.
+- **Vários computadores pela tela.** Escolha uma pasta que aparece em todos
+  (iCloud, Google Drive, OneDrive, Dropbox) e o consumo soma, sem editar arquivo.
 
-- **Várias contas.** Conecte quantas contas do Claude precisar e dê um nome a
-  cada uma. Cada conta tem o próprio login e os próprios limites de 5 horas,
-  7 dias e por modelo. O login pode abrir no navegador padrão ou virar um link
-  para colar no perfil do navegador que está logado naquela conta (o retorno
-  sempre cai neste computador, em `localhost`). O ChatGPT usa o login do
-  Codex da máquina.
-- **Retorno por conta.** Cada conta guarda quem paga a assinatura (você, parte
-  subsidiada ou a empresa), o valor e os extras do mês, ou "não tenho essa
-  informação". O uso de cada sessão do Claude Code vai para a conta do app
-  que a abriu (o app oficial ou as cópias por conta, como as do Parall);
-  sessões do terminal contam para a conta escolhida no painel.
-- **Esta máquina.** CPU (núcleos de desempenho e de eficiência), GPU,
-  memória, disco, rede, bateria e temperaturas, lidos sem senha de
-  administrador por um leitor nativo do macOS (`hwmon/mac`), compilado na
-  primeira consulta quando há Xcode ou Command Line Tools.
-- **Painel modular.** Barra fixa com o período (hoje, 24 horas, 7 dias, esta
-  semana, este mês, total), widgets que minimizam, escondem, mudam de ordem e
-  de largura, e predefinições de tela. O layout fica no servidor e vale em
-  qualquer navegador.
-- **Stream Deck.** Uma linha por conta: o ícone do app da conta (clique para
-  abrir ou trazer para a frente), 5 horas, 7 dias e por modelo, com clique
-  alternando entre usado, restante, projeção e reset. Os dials mostram a
-  máquina: girar troca o componente, apertar troca a forma de ver. Perfil
-  pronto em `streamdeck/Consumo de IA · Contas.streamDeckProfile`
-  (`build_profile_v5.py` gera outro com as suas contas).
-- **App nativo do macOS.** Um cartão por conta e uma linha com a máquina.
+## O que ele mostra
 
-O consumo de tokens é sempre medido nos registros deste computador. As janelas
-de limite são da conta e já somam todas as máquinas.
+- **Quanto ainda dá para usar**, por conta, com a renovação e a projeção na barra.
+- **Posso trocar de modelo?** Uma resposta direta, pela janela mais apertada.
+- **Ritmo agora**: tokens por hora, por modelo, nas últimas 2 horas.
+- **Consumo** de hoje, 24 horas, 7 dias, semana, mês e total, com o valor
+  equivalente pelo preço de API.
+- **Vale a assinatura?** O que cada conta custa contra o que custaria na API.
+- **Quando você usa**, por dia e por horário, e como o limite encheu em 48 horas.
+- **Este computador** (macOS): processador, vídeo, memória, disco e temperatura.
 
-**5.0.1:** painel mais leve. O painel guarda os totais já calculados e só refaz
-a conta quando entra consumo novo; parado, caiu de cerca de 14% para menos de
-1% de um núcleo do processador. Os números mostrados continuam os mesmos.
-
-## Fontes de dados
-
-Ele junta duas fontes:
-
-1. **Seus logs locais** (`~/.claude/projects`) → total de tokens da vida toda,
-   médias por hora (geral / mês / semana / dia), custo estimado e ritmo de
-   consumo por modelo.
-2. **A API de uso da sua conta** (`/api/oauth/usage`) → % usada da **sessão (5h)**,
-   da **semana (7d)**, dos **tetos semanais por modelo** quando a conta tem
-   (ex.: "Semanal · Fable"), horários de reset e créditos de excedente.
-
-As janelas por modelo chegam num formato diferente das outras (um array
-`limits[]`, com o nome do modelo vindo do servidor), então o painel lê o que
-vier em vez de trabalhar com uma lista fixa: quando a Anthropic acrescenta uma
-janela nova, ela aparece sozinha. O que a API manda e o painel não reconhece
-fica registrado no log, uma vez por inicialização, em vez de ser descartado em
-silêncio.
-
-Quando o Codex Desktop ou CLI está instalado, o painel também cria uma área
-integrada para a **assinatura ChatGPT usada pelo Codex**. Os tokens são lidos de
-`~/.codex/sessions`. A cota é consultada a cada cinco minutos usando o OAuth
-existente em `~/.codex/auth.json`, sem copiar ou renovar credenciais. Snapshots
-são guardados na tabela `codex_limits` do banco local por 90 dias.
-
-O dashboard compara as plataformas com cores consistentes (Claude laranja,
-ChatGPT verde), ritmo por modelo, cotas, histórico e equivalência de API.
-A mensalidade é configurável, assim como compras extras no mês. Créditos não
-são convertidos automaticamente em dinheiro. O cálculo de equivalência usa
-preços padrão de texto verificados em 05/09/2026 e separa modelos sem preço.
-Raciocínio já está incluído na saída; cache lido é cobrado separadamente da
-entrada nova. Ferramentas, Fast e cache writes não registrados são excluídos.
-Projeções de cota exigem 30 minutos na mesma janela; projeções financeiras
-exigem três dias observados. Não há inferência de capacidade total por tokens.
-
-Chat comum, imagens, voz e uploads não entram nesta medição.
-
-Sessões importadas do Claude para o Codex são reconhecidas por
-`~/.codex/external_agent_session_imports.json`. O histórico importado continua
-contabilizado no Claude; se a conversa for retomada no Codex, apenas as novas
-chamadas OpenAI entram na área ChatGPT.
-
-Com isso, mostra um **semáforo por janela** e um **conselho direto** sobre a
-situação: se sobra margem para usar um modelo mais pesado agora, ou se o ritmo
-atual já não chega até o reset.
-
-> ⚠️ **Projeto não-oficial.** Não tem relação com a Anthropic, a OpenAI ou a Elgato. Ele lê um endpoint
-> de uso que não é documentado publicamente e pode mudar a qualquer momento.
-> Use por sua conta e risco.
-
-## Recursos
-
-- 🔢 **Total absoluto de tokens da vida toda**, atualizando quase em tempo real.
-- 🧾 **Licença vs consumo**: detecta seu plano pela API (Pro, Max, Time, Enterprise), compara o que você paga (tabela Brasil) com o consumo equivalente em preço de API e mostra se está compensando.
-- 🔥 **Fonte dos tokens ao vivo**: dentro da licença ou queimando créditos extras — com gasto das últimas 24h e média por hora dos extras.
-- 🚦 **Semáforo por janela** (verde < 80% projetado · amarelo 80–100% · vermelho ≥ 100%).
-- 🔮 **Projeção até o reset** com base no ritmo medido de consumo, tanto no Claude
-  quanto no Codex, e desenhada na própria barra.
-- 🤖 **Conselho de modelo** combinando limite ao vivo + ritmo dos logs, escrito
-  em termos de folga e aperto (não assume qual modelo você usa por padrão).
-- 🔔 **Aviso de versão nova**, consultado uma vez pelo backend e mostrado em
-  todas as superfícies.
-- 📊 Gráficos de tokens por dia, perfil por hora do dia e evolução das janelas.
-- ⏱️ **Ritmo adaptativo e seguro**: lê a API a cada 90s perto do limite e a cada 5 min com folga, com backoff em `429` e sem tratar limite de requisição como desconexão.
-- 🖥️ **Interface unificada e responsiva**: cotas ativas em uma faixa, janelas zeradas recolhidas e cores por plataforma.
-- 🪟 **Widget Claude + Codex** para macOS, Windows e Linux (sempre no topo, com ícone próprio) — veja [App de desktop](#app-de-desktop-macos-windows-e-linux).
-- 🔒 Histórico armazenado localmente; consultas autenticadas vão aos serviços de cada conta.
+O valor equivalente usa preços de tabela conferidos em 05/09/2026 e separa os
+modelos sem preço. É estimativa, não cobrança. Conversas importadas do Claude para
+o Codex contam só uma vez.
 
 ## Stack
 
 - **Frontend:** React + Vite + Tailwind CSS v4 + Chart.js.
-- **Backend:** Python (só biblioteca padrão) — serve o build do frontend e expõe a API de estado/uso.
-- **App de desktop (macOS/Windows/Linux):** [Tauri](https://tauri.app) (Rust) — janela flutuante nativa que exibe o widget. Veja a seção [App de desktop](#app-de-desktop-macos-windows-e-linux).
+- **Backend:** Python (só biblioteca padrão). Serve o build do frontend e expõe a API de estado/uso.
+- **App de desktop (macOS/Windows/Linux):** [Tauri](https://tauri.app) (Rust), janela flutuante nativa que exibe o widget. Veja a seção [App de desktop](#app-de-desktop-macos-windows-e-linux).
 - **App nativo do macOS:** Swift + SwiftUI (Swift Package), cliente puro da API local. Veja [App nativo do macOS](#app-nativo-do-macos).
 
 ## Requisitos
@@ -155,8 +103,8 @@ Para **rodar** (a interface já vem compilada em `web/dist`):
 
 - **Python 3.9+** (só biblioteca padrão). O macOS já traz 3.9 de fábrica, então
   serve sem instalar nada.
-- **Claude Code e/ou Codex** já autenticados na máquina (CLI ou app).
-- Conexão com internet (para a API de uso da conta).
+- **Claude e/ou Codex** já em uso neste computador (aplicativo ou terminal).
+- Internet só para a cotação do dólar e o aviso de versão nova. Sem ela, o painel funciona.
 
 Para **desenvolver a interface** (opcional): **Node.js 18+**.
 
@@ -175,7 +123,7 @@ Por padrão, o painel sobe em **http://localhost:8090** e abre sozinho no navega
 Três detalhes importantes:
 
 - `localhost` é **a sua própria máquina**. Cada pessoa roda a sua instância, com os
-  próprios dados e a própria conta. Não é um endereço público nem compartilhado, e
+  próprios dados. Não é um endereço público nem compartilhado, e
   ninguém de fora acessa o seu painel.
 - Um clone não vem com `config.json` (ele está no `.gitignore`, porque guarda
   ajustes pessoais). O painel roda sem ele, nos valores padrão. Para ajustar
@@ -185,9 +133,7 @@ Três detalhes importantes:
   superfícies deixam de encontrar o painel até serem ajustadas junto.
 
 Você também pode dar dois cliques num lançador, sem abrir terminal:
-`iniciar-painel.bat` no Windows, `iniciar-painel.command` no macOS. Para
-reconectar a conta, os equivalentes são `reconectar-conta.bat` /
-`reconectar-conta.command`.
+`iniciar-painel.bat` no Windows, `iniciar-painel.command` no macOS.
 
 > 🍎 No macOS, o Gatekeeper barra o primeiro duplo-clique num `.command` baixado
 > da internet. Libere com **botão direito → Abrir** uma vez, ou rode
@@ -198,15 +144,15 @@ reconectar a conta, os equivalentes são `reconectar-conta.bat` /
 > na primeira execução. Rodar o banco em disco local é o que mantém a API
 > respondendo em milissegundos mesmo com o código num drive sincronizado.
 >
-> Rodando pelo clone (`python3 main.py`), o `config.json` e o `token.json` ficam
-> **na pasta do projeto**. Quem instala pelo app de mesa tem os três arquivos na
-> pasta de dados do usuário (veja [Conectar as contas](#conectar-as-contas)).
+> Rodando pelo clone (`python3 main.py`), o `config.json` fica
+> **na pasta do projeto**. Quem instala pelo app de mesa tem tudo na pasta de
+> dados do usuário (veja [Onde ficam os dados](#onde-ficam-os-dados)).
 
 ## App de desktop (macOS, Windows e Linux)
 
 A partir da versão **3.0**, o instalador inclui o painel, a interface e o Python
 necessário para executá-lo. Abra **AI Usage**: o motor inicia automaticamente e
-o widget aparece, com Claude e Codex lado a lado. Clique no ícone, em uma conta
+o widget aparece, com uma linha por conta. Clique no ícone, em uma conta
 ou em **Painel completo** para abrir a versão web no navegador. Não precisa de terminal, Python ou Node instalados.
 
 ### Instalar pelo release
@@ -230,22 +176,15 @@ Se encontrar uma instância compatível, reutiliza-a. Se a porta estiver ocupada
 por outra aplicação ou uma versão antiga, mostra uma mensagem para resolver.
 Use **Sair** no menu da bandeja para encerrar o motor iniciado pelo app.
 
-### Identidade do aplicativo
+### O widget
 
-![Widget desktop Claude e Codex](docs/widget-mac.png)
+![Widget com o limite de cada conta](docs/widget-mac.png)
 
-O ícone e o visual fazem parte do aplicativo e já vêm em todos os instaladores.
-Laranja identifica Claude; verde identifica Codex no desktop, no painel web e
-no Stream Deck. Não é necessário criar, escolher ou substituir ícones.
+Laranja identifica o Claude e verde identifica o ChatGPT em todas as telas.
 
-### Conectar as contas
+### Onde ficam os dados
 
-O instalador não inclui contas nem histórico. Conecte Claude nas configurações
-do painel ou use o login existente do Claude Code. Para Codex, entre com sua
-assinatura ChatGPT no Codex Desktop/CLI nessa máquina. Os tokens aparecem à
-medida que esses aplicativos são usados. Chat comum, voz e imagens não são medidos.
-
-Configuração, token e banco ficam na pasta de dados do usuário, fora da instalação:
+Configuração e banco ficam na pasta de dados do usuário, fora da instalação:
 
 - macOS: `~/Library/Application Support/claude-usage/`
 - Windows: `%LOCALAPPDATA%\claude-usage\`
@@ -283,7 +222,7 @@ já estiver rodando na máquina.
 - O widget tem três formatos: **Padrão** (Claude e Codex lado a lado),
   **Vertical** (empilhado, para encostar na lateral da tela) e **Compacto**
   (uma linha por cota). Cada um guarda posição e tamanho próprios.
-- No menu: atualizar agora, reconectar a conta, abrir ao iniciar sessão e o
+- No menu: atualizar agora, contas e limites, abrir ao iniciar sessão e o
   aviso de versão nova.
 
 ```bash
@@ -310,12 +249,12 @@ e siga a [instalação do plugin](streamdeck/README.md#instalar).
 
 Uma versão para **iPhone/iPad** está no radar para o futuro. O backend e a
 interface já são compartilhados, então o caminho é levar o mesmo widget para um
-app iOS — ainda sem data definida.
+app iOS, ainda sem data definida.
 
 ## Desenvolvimento da interface
 
 A interface fica em `web/` (React + Vite). O build versionado em
-`web/dist` é o que o `python3 main.py` serve — por isso quem só quer **usar** não
+`web/dist` é o que o `python3 main.py` serve. Por isso quem só quer **usar** não
 precisa de Node. Para **mexer na interface**:
 
 ```bash
@@ -339,21 +278,13 @@ node streamdeck/test/unified.js
 node streamdeck/test/fake_sd.js
 ```
 
-Os prints do README são gerados com dados de demonstração (nenhuma conta real é
-lida) e o gerador também confere que o widget não transborda e que o console
-fica limpo:
+`docs/demo.py` sobe o painel de verdade com uma pessoa inventada, sem ler nada do
+seu computador. Serve para testar e para gerar os prints daqui:
 
 ```bash
+python3 docs/demo.py            # abre em http://localhost:8098
 CHROME_CHANNEL=chrome node docs/capture.mjs
 ```
-
-## Autenticação
-
-Na primeira execução o painel tenta reaproveitar a credencial do Claude Code
-(`~/.claude/.credentials.json`). Se ela não servir, clique em **"Reconectar conta"**
-no painel (ou rode `python auth.py login`): abre uma aba no navegador para você
-autorizar via OAuth. O token fica salvo localmente em `token.json` e é renovado
-automaticamente — **independente do Claude Desktop**.
 
 ## Como funciona o alerta
 
@@ -376,10 +307,8 @@ Copie `config.example.json` para `config.json` e ajuste o que quiser:
 |---|---|
 | `port` | Porta do painel (padrão 8090). Veja a ressalva em [Instalação](#instalação) |
 | `open_browser` | Abrir o navegador sozinho ao iniciar (padrão `true`) |
-| `callback_port` | Porta do callback do login OAuth (padrão 54545) |
 | `currency` | Moeda de exibição do painel (ex.: `BRL`) |
 | `usd_brl` | Câmbio fixo. Vazio = cotação automática, atualizada a cada hora |
-| `credits_divisor` | Divisor dos créditos (a API costuma vir em centavos → 100) |
 | `daily_days` | Quantos dias o gráfico diário mostra (padrão 30) |
 | `intended_hours` | Quantas horas você pretende trabalhar, usado no conselho de modelo |
 | `subscription_brl` | Mensalidade do Claude, para o comparativo de retorno |
@@ -389,22 +318,17 @@ Copie `config.example.json` para `config.json` e ajuste o que quiser:
 | `switch_target` | Fixa o modelo usado como referência de "mais pesado" no conselho |
 | `sync_dir` | Pasta compartilhada entre os seus computadores, para somar o consumo de todos (veja [Várias máquinas](#várias-máquinas)). Vazio = só esta máquina |
 | `machine_name` | Nome desta máquina no painel (ex.: `Mac`, `Windows`). Vazio = nome do computador |
-| ~~`refresh_seconds`~~ | Não é mais configurável: o ritmo do poll é adaptativo (veja abaixo) |
+| `theme` | `auto` (igual ao computador), `claro` ou `escuro` |
 
 Os três valores em reais e as horas pretendidas também são editáveis pela
 própria interface, sem mexer no arquivo.
 
 ## Várias máquinas
 
-As janelas de 5 horas e semanal vêm da conta, então já são as mesmas em todo
-computador. Os tokens e o valor equivalente vêm dos logs locais, e cada
-computador só enxerga o próprio uso. Para somar, aponte `sync_dir` de cada
-máquina para a mesma pasta compartilhada (Syncthing, Dropbox, OneDrive…) e dê
-um `machine_name` diferente a cada uma:
-
-```json
-{"sync_dir": "~/Sync/ai-usage", "machine_name": "Mac"}
-```
+O limite é da conta, então já é o mesmo em todo computador. Os tokens vêm dos
+registros de cada um. Para somar, abra **Configurações → Computadores** em cada
+computador e escolha a mesma pasta. Quem prefere o arquivo usa `sync_dir` e
+`machine_name` no `config.json`.
 
 Cada painel grava ali o arquivo `<maquina>.json` com o próprio histórico,
 agregado por hora (Codex vai chamada a chamada, porque o preço muda acima de
@@ -416,31 +340,14 @@ total. O ritmo por hora e as projeções continuam só da máquina local.
 `AI_USAGE_SYNC_DIR` e `AI_USAGE_MACHINE` substituem os dois campos por
 variável de ambiente.
 
-## Por que o intervalo da API é fixo
-
-O limite de requisições vale para a **conta inteira** — cada sessão aberta do
-Claude Code soma no mesmo balde. Um intervalo curto no painel não traz
-informação nova (as janelas de uso se movem devagar) e ainda ajuda a estourar o
-limite. Por isso o poll tem **ritmo adaptativo** — 90s quando alguma janela passa de
-80% (a faixa em que 1 ponto muda decisão), 3 min entre 50–80% e 5 min com folga.
-E quando vem um `429` o painel:
-
-- **não** marca a conta como desconectada — o token continua válido, então pedir
-  reconexão só geraria mais requisições e pioraria o problema;
-- espera com backoff exponencial (5 → 10 → 20 min, teto de 30), respeitando o
-  `Retry-After` quando o servidor manda;
-- mantém na tela o último dado bom, avisando "limite da conta · nova tentativa
-  em Xs".
-
-O contador de tokens, o custo e os gráficos continuam atualizando a cada 10s,
-porque vêm do scan dos **logs locais** e não gastam requisição nenhuma.
-
 ## Privacidade e segurança
 
-- Tudo roda em `localhost`. Os custos em USD são **estimativa** pela tabela de
-  preço da API; em assinatura, o que é cobrado é o excedente mostrado no painel.
-- `token.json` guarda o token OAuth da sua conta. Ele está no `.gitignore` e
-  **nunca** deve ser compartilhado nem versionado.
+- Tudo roda em `localhost`. Nenhum dado de uso sai do computador, a não ser para a
+  pasta que você escolher em **Computadores**, com horário, modelo e quantidade de
+  tokens. Nunca as conversas.
+- O painel não abre os arquivos em que o Claude e o Codex guardam login.
+- As duas únicas consultas à internet são a cotação do dólar e a versão nova no
+  GitHub.
 
 ## Contribuições
 

@@ -49,7 +49,7 @@ struct QuotaRowView: View {
             .frame(height: 6)
 
             HStack(spacing: 4) {
-                Text(quota.isStale ? "Dado desatualizado" : quota.resetText)
+                Text(quota.resetText)
                 if !quota.isStale, let projectedText = quota.projectedText {
                     Text("·")
                     Text(projectedText)

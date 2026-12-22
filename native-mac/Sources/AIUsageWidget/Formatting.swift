@@ -36,10 +36,11 @@ enum Formatting {
     }
 
     /// Porta de resetAt() em web/src/Widget.jsx: "Reset em Xh Ym" / "Reset em
-    /// Xd Yh" / "Aguardando reset" / "Reset indisponível".
+    /// Xd Yh" / "Aguardando reset". Vazio quando a fonte
+    /// não informa a renovação (histórico do aplicativo).
     static func resetText(from resetsAt: String?, now: Date = Date()) -> String {
         guard let resetsAt, let date = parseISO8601(resetsAt) else {
-            return "Reset indisponível"
+            return ""
         }
         let diff = date.timeIntervalSince(now)
         if diff <= 0 {
@@ -60,6 +61,15 @@ enum Formatting {
     static func isLive(_ generatedAt: String?, now: Date = Date()) -> Bool {
         guard let generatedAt, let date = parseISO8601(generatedAt) else { return false }
         return now.timeIntervalSince(date) < 30
+    }
+
+    /// "Lido há 3 h": o aplicativo do Claude anota o limite de tempos em
+    /// tempos, então leitura de horas atrás é normal e a tela diz a idade.
+    static func ageText(_ raw: String?, now: Date = Date()) -> String {
+        guard let date = parseISO8601(raw) else { return "Sem leitura" }
+        let min = Int(now.timeIntervalSince(date) / 60)
+        if min < 60 { return "Lido há \(min) min" }
+        return min < 2880 ? "Lido há \(min / 60) h" : "Lido há \(min / 1440) dias"
     }
 
     static func isStale(_ generatedAt: String?, now: Date = Date()) -> Bool {

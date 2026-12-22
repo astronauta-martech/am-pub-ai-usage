@@ -114,8 +114,9 @@ def app_name(pasta) -> str:
 
 def from_apps(dirs=None) -> list:
     """Ultima leitura de cada organizacao em cada aplicativo do Claude:
-    [{"org", "acct", "app", "ts", "windows"}], da mais nova para a mais velha."""
-    por_org = {}
+    [{"org", "acct", "app", "ts", "windows", "samples"}], da mais nova para a mais
+    velha. `samples` traz todas as leituras guardadas, em ordem de tempo."""
+    por_org, todas = {}, {}
     for d in (app_dirs() if dirs is None else dirs):
         try:
             data = _le_json(os.path.join(d, "plan-usage-history.json"))
@@ -133,9 +134,13 @@ def from_apps(dirs=None) -> list:
                 continue
             w = {k: _janela(k, _pct(s["u"].get(c))) for c, k in APP_KEYS.items()
                  if _pct(s["u"].get(c)) is not None}
+            if w:
+                todas.setdefault(org, []).append((ts, w))
             if w and (org not in por_org or ts > por_org[org]["ts"]):
                 por_org[org] = {"org": org, "acct": _conta_da_org(d, org), "app": app_name(d),
                                 "ts": ts, "windows": w}
+    for org, a in por_org.items():
+        a["samples"] = sorted(todas[org], key=lambda x: x[0])
     return sorted(por_org.values(), key=lambda x: -x["ts"])
 
 

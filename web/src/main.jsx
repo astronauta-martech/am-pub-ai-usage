@@ -6,7 +6,7 @@ import Widget from './Widget.jsx';
 
 const isWidget = window.location.pathname.replace(/\/+$/, '') === '/widget';
 if (isWidget) document.documentElement.classList.add('is-widget');
-else document.documentElement.classList.add('is-dash', 'dark');
+else document.documentElement.classList.add('is-dash');
 if (new URLSearchParams(window.location.search).get('native') === '1') {
   document.documentElement.classList.add('is-native');
 }

@@ -28,16 +28,3 @@ body,
   background: #34c759;
   animation: live-pulse 2s infinite;
 }
-
-/* ---- painel (rota /) ---- */
-/* Só o fundo do documento; o tema do painel vive em dashboard.css. Mesma cor
-   de lá, senão o overscroll mostra um azul que não aparece em nenhum outro
-   lugar da interface. */
-html.is-dash { color-scheme: dark; background: #0c1118; }
-html.is-dash body { background: #0c1118; }
-html.is-dash,
-html.is-dash body,
-html.is-dash #root {
-  height: auto;
-  min-height: 100%;
-}

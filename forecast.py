@@ -277,7 +277,7 @@ def advice(verdict, current, switched, janela="a janela"):
         if cur < 40:
             return "A projeção fica bem abaixo do limite: modelo pesado é seguro nesta janela.", 5
         if cur < 65:
-            return "Sobra margem até o reset: dá para usar um modelo mais pesado sem apertar a cota.", 1
+            return "Sobra margem até a renovação: dá para usar um modelo mais pesado sem apertar a cota.", 1
         return f"No ritmo atual a janela fecha em {_pct(cur)}. Cabe testar um modelo mais caro por token.", 2
 
     if verdict == "ATENCAO":
@@ -289,20 +289,20 @@ def advice(verdict, current, switched, janela="a janela"):
             return "Margem curta. Um modelo mais pesado cabe em tarefa pontual, não no dia todo.", 7
         if sw is not None and sw >= 88:
             return "Está no limite do confortável. Se subir de modelo, diminua o volume.", 10
-        return f"No ritmo atual você chega a {_pct(cur)} no reset. Vale reservar o modelo caro para o que importa.", 8
+        return f"No ritmo atual você chega a {_pct(cur)} na renovação. Vale reservar o modelo caro para o que importa.", 8
 
     if verdict == "RISCO":
         if cur is None:
             return f"Sem margem para modelo mais caro {_contrai('em', janela)}.", 13
         # ja estourada ou perto do reset: o que resta e' esperar a virada
         if (util is not None and util >= 100) or (htr is not None and htr <= 6):
-            return (f"{_maiuscula(janela)} comprometida: guarde o modelo pesado "
-                    f"para depois do reset, em {_horas(htr)}."), 15
+            return (f"{_maiuscula(janela)} está comprometida: guarde o modelo pesado "
+                    f"para quando renovar, em {_horas(htr)}."), 15
         if cur >= 100:
             if htr is not None and htr >= 12:
-                return (f"Você chega ao teto {_contrai('de', janela)} antes do reset. "
+                return (f"Você chega ao teto {_contrai('de', janela)} antes de renovar. "
                         f"Ou reduz o ritmo, ou desce de modelo."), 14
-            return f"No ritmo atual, {janela} acaba antes do reset. Um modelo mais leve segura até lá.", 11
+            return f"No ritmo atual, {janela} acaba antes de renovar. Um modelo mais leve segura até lá.", 11
         # o ritmo de agora aguenta; quem estoura e' a troca por um modelo pesado
         return (f"A projeção passa de 100% {_contrai('em', janela)}: "
                 f"subir de modelo agora antecipa o bloqueio."), 12

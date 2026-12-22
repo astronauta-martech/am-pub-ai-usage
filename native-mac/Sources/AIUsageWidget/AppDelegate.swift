@@ -87,9 +87,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         refreshItem.target = self
         menu.addItem(refreshItem)
 
-        let reconnectItem = NSMenuItem(title: "Reconectar conta Claude", action: #selector(reconnect), keyEquivalent: "")
-        reconnectItem.target = self
-        menu.addItem(reconnectItem)
+        let accountsItem = NSMenuItem(title: "Contas e limites…", action: #selector(openAccounts), keyEquivalent: "")
+        accountsItem.target = self
+        menu.addItem(accountsItem)
 
         let prefsItem = NSMenuItem(title: "Preferências…", action: #selector(showPreferences), keyEquivalent: ",")
         prefsItem.target = self
@@ -246,12 +246,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
-    @objc private func reconnect() {
-        Task {
-            // O backend abre o navegador e captura o callback; o app nativo
-            // não tem OAuth próprio (mesma divisão do app Tauri).
-            try? await AIUsageAPI.startAuth()
-        }
+    /// As contas são reconhecidas pelo painel, sem login; nome e origem do
+    /// limite se ajustam lá.
+    @objc private func openAccounts() {
+        NSWorkspace.shared.open(AIUsageAPI.baseURL)
     }
 
     @objc private func showPreferences() {

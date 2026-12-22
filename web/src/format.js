@@ -1,8 +1,9 @@
+const casas = (v, n) => v.toLocaleString('pt-BR', { minimumFractionDigits: n, maximumFractionDigits: n });
 export function fmtTokens(n) {
   n = n || 0;
-  if (n >= 1e9) return (n / 1e9).toFixed(2) + ' B';
-  if (n >= 1e6) return (n / 1e6).toFixed(1) + ' M';
-  if (n >= 1e3) return (n / 1e3).toFixed(1) + ' K';
+  if (n >= 1e9) return `${casas(n / 1e9, 2)} bi`;
+  if (n >= 1e6) return `${casas(n / 1e6, n >= 1e8 ? 0 : 1)} mi`;
+  if (n >= 1e3) return `${casas(n / 1e3, 0)} mil`;
   return String(Math.round(n));
 }
 
@@ -17,7 +18,7 @@ export function fmtMoneyUSD(n) {
 }
 
 export function fmtMoney(n, cur) {
-  if (n == null) return '—';
+  if (n == null) return '–';
   const sym = cur === 'BRL' ? 'R$ ' : cur ? cur + ' ' : '$ ';
   return sym + n.toLocaleString('pt-BR', {
     minimumFractionDigits: 2, maximumFractionDigits: 2,
@@ -25,14 +26,14 @@ export function fmtMoney(n, cur) {
 }
 
 export function fmtDuration(h) {
-  if (h == null) return '—';
+  if (h == null) return '–';
   const hh = Math.floor(h);
   const mm = Math.round((h - hh) * 60);
   return (hh > 0 ? hh + 'h ' : '') + mm + 'm';
 }
 
 export function localTime(iso) {
-  if (!iso) return '—';
+  if (!iso) return '–';
   return new Date(iso).toLocaleString('pt-BR', {
     day: '2-digit', month: '2-digit',
     hour: '2-digit', minute: '2-digit', second: '2-digit',
