@@ -1,17 +1,19 @@
-## Novidades da 5.0.1
+## Novidades da 6.0
 
-- **Painel mais leve.** O painel passou a guardar os totais já calculados e só refaz a conta quando entra consumo novo. Antes, cada atualização do widget, do Stream Deck ou do app de mesa recalculava todo o histórico. Num Mac com 170 mil registros, o painel parado caiu de cerca de 14% para menos de 1% de um núcleo do processador. Os números mostrados continuam os mesmos.
+- **Sem login.** O AI Usage não pede mais a sua conta, nem senha nem chave de acesso. Ele lê só o que o Claude e o Codex já registram no seu computador.
+- **Contas reconhecidas sozinhas.** Cada conta do Claude usada no computador aparece no painel. Você só dá nome e valor da assinatura.
+- **Visual novo**, claro ou escuro, no computador e no celular. O widget tem uma linha por conta.
+- **Vários computadores pela tela.** Escolha uma pasta que aparece em todos (iCloud, Google Drive, OneDrive, Dropbox) e o consumo soma.
 
-## Novidades da 5.0
+### Antes de atualizar da 5.0
 
-- **Várias contas.** Conecte quantas contas do Claude precisar e dê um nome a cada uma. Cada conta tem o próprio login e os próprios limites de 5 horas, 7 dias e por modelo. O login abre no navegador padrão ou vira um link para colar no perfil do navegador logado naquela conta.
-- **Retorno por conta.** Informe quem paga cada assinatura (você, parte subsidiada ou a empresa), o valor e os extras do mês, ou marque que não tem a informação. O uso de cada sessão do Claude Code vai para a conta do app que a abriu.
-- **Esta máquina.** CPU, GPU, memória, disco, rede, bateria e temperaturas no topo do painel (macOS).
-- **Painel modular.** Barra fixa com o período (hoje, 24 horas, 7 dias, esta semana, este mês, total), widgets que minimizam, escondem, mudam de ordem e de largura, e predefinições de tela.
-- **Stream Deck.** Uma linha por conta, com o ícone do app (clique para abrir) e os limites de 5 horas, 7 dias e por modelo; cada clique alterna entre usado, restante, projeção e reset. Os dials mostram a máquina: girar troca o componente, apertar troca a forma de ver. Perfil novo: **Consumo de IA · Contas**.
-- **App nativo do macOS.** Um cartão por conta e uma linha com a máquina.
+Sem o login, algumas informações deixam de existir:
 
-O consumo de tokens é medido neste computador. Os limites de 5 horas e 7 dias são da conta e já somam todas as máquinas.
+- **Limite por modelo e créditos extras** não aparecem mais. Veja na tela de uso do próprio Claude.
+- **No aplicativo do Claude**, o limite pode ter algumas horas e não vem com o horário de renovação. O painel mostra de quando é a leitura.
+- **No Claude Code pelo terminal**, o limite atualiza a cada resposta, com a renovação. Clique em **Ligar** no painel, uma vez.
+
+Nomes, valores e histórico continuam. O login guardado pela versão anterior não é mais usado, e o painel mostra um botão para apagá-lo.
 
 ## Baixar
 
@@ -22,7 +24,7 @@ O consumo de tokens é medido neste computador. Os limites de 5 horas e 7 dias s
 | Windows 10/11 64 bits | `setup.exe` ou `.msi` |
 | Linux 64 bits | `.AppImage`, `.deb` ou `.rpm` |
 
-Abra o aplicativo **AI Usage**. Ele inicia o motor local sozinho (não precisa de Python nem de servidor manual) e, no primeiro uso, mostra a tela para conectar as contas. Para o Codex, entre na sua assinatura ChatGPT pelo Codex e use normalmente.
+Abra o aplicativo **AI Usage**. Ele inicia o motor local sozinho (não precisa de Python nem de servidor manual) e, no primeiro uso, mostra as contas que encontrou neste computador.
 
 O aplicativo fica na bandeja ou na barra de menus. Use **Sair** para encerrar também o motor iniciado por ele.
 
