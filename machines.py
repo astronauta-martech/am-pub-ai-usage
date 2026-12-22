@@ -95,6 +95,65 @@ def default_machine_name() -> str:
     return socket.gethostname().split(".")[0] or "maquina"
 
 
+def impressao_do_computador() -> str:
+    """Marca curta que distingue dois computadores com o mesmo nome no painel,
+    sem publicar o nome real dele na pasta."""
+    return hashlib.sha1(socket.gethostname().encode("utf-8")).hexdigest()[:10]
+
+
+def pastas_sugeridas(home=None) -> list:
+    """Servicos de nuvem ja instalados neste computador: [{"name", "dir"}]."""
+    home = home or os.path.expanduser("~")
+    achadas = [("iCloud Drive", os.path.join(home, "Library", "Mobile Documents", "com~apple~CloudDocs")),
+               ("iCloud Drive", os.path.join(home, "iCloudDrive")),
+               ("Dropbox", os.path.join(home, "Dropbox")),
+               ("OneDrive", os.environ.get("OneDrive") or os.path.join(home, "OneDrive")),
+               ("Syncthing", os.path.join(home, "Sync"))]
+    for p in sorted(glob.glob(os.path.join(home, "Library", "CloudStorage", "*"))):
+        servico, _, conta = os.path.basename(p).partition("-")
+        nome = {"GoogleDrive": "Google Drive"}.get(servico, servico)
+        if servico == "GoogleDrive":  # a raiz nao aceita arquivo; "Meu Drive" aceita
+            p = next((q for q in (os.path.join(p, "Meu Drive"), os.path.join(p, "My Drive"))
+                      if os.path.isdir(q)), "")
+        achadas.append((f"{nome} ({conta})" if conta else nome, p))
+    out, vistas = [], set()
+    for nome, d in achadas:
+        real = os.path.realpath(d) if d else ""
+        if d and os.path.isdir(d) and real not in vistas:
+            vistas.add(real)
+            out.append({"name": nome, "dir": os.path.join(d, "AI Usage")})
+    return out
+
+
+def prepara_pasta(pasta, nome):
+    """Confere a pasta e o nome antes de ligar a soma. ValueError explica."""
+    if not isinstance(pasta, str) or not pasta.strip() or len(pasta) > 1000:
+        raise ValueError("escolha a pasta compartilhada")
+    pasta = os.path.expanduser(pasta.strip())
+    if not os.path.isabs(pasta):
+        raise ValueError("use o caminho completo da pasta")
+    if not os.path.isdir(pasta) and not os.path.isdir(os.path.dirname(pasta)):
+        raise ValueError("essa pasta não existe neste computador")
+    if not isinstance(nome, str) or not nome.strip() or len(nome) > 40:
+        raise ValueError("dê um nome curto a este computador")
+    try:
+        os.makedirs(pasta, exist_ok=True)
+        teste = os.path.join(pasta, ".ai-usage-teste")
+        with open(teste, "w") as f:
+            f.write("ok")
+        os.remove(teste)
+    except OSError as e:
+        raise ValueError("não consegui gravar nessa pasta") from e
+    try:
+        with open(os.path.join(pasta, slug(nome) + ".json"), encoding="utf-8") as f:
+            dono = json.load(f).get("host")
+    except (OSError, ValueError, AttributeError):
+        dono = None
+    if dono and dono != impressao_do_computador():
+        raise ValueError(f'já existe outro computador chamado "{nome.strip()}" nessa pasta; use outro nome')
+    return pasta, nome.strip()
+
+
 class MachineSync:
     def __init__(self, store, codex, sync_dir, machine_name=None, log=print):
         self.store = store
@@ -130,7 +189,7 @@ class MachineSync:
             return False  # nada mudou: nao reescreve (nao gera trafego no sync)
         self._updated_at = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
         payload = {"app": "ai-usage", "format": FORMAT, "machine": self.name,
-                   "updated_at": self._updated_at, "claude": claude, "codex": codex}
+                   "host": impressao_do_computador(), "updated_at": self._updated_at, "claude": claude, "codex": codex}
         os.makedirs(self.dir, exist_ok=True)
         tmp = self.file + ".tmp"
         with open(tmp, "w", encoding="utf-8") as f:
@@ -209,6 +268,12 @@ class MachineSync:
         except Exception as e:  # pasta fora do ar nao pode derrubar o painel
             self.error = f"{type(e).__name__}: {e}"
             self.log(f"[machines] {self.error}")
+
+    def desligar(self):
+        """Para de somar as outras maquinas. Os arquivos da pasta ficam."""
+        self.store.drop_remote_except(set())
+        if self.codex:
+            self.codex.remote_events = []
 
     def info(self) -> dict:
         machines = [{"name": self.name, "local": True, "updated_at": self._updated_at}]

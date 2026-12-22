@@ -649,8 +649,10 @@ class Store:
     # --- snapshots da API ----------------------------------------------------
 
     @_locked
-    def insert_snapshot(self, normalized: dict, account: str = "principal"):
-        ts = dt.datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%S.000Z")
+    def insert_snapshot(self, normalized: dict, account: str = "principal", when=None):
+        """`when`: hora da leitura em segundos desde 1970 (padrao: agora)."""
+        quando = dt.datetime.utcnow() if when is None else dt.datetime.utcfromtimestamp(when)
+        ts = quando.strftime("%Y-%m-%dT%H:%M:%S.000Z")
         eu = normalized.get("extra_usage") or {}
         cur = self.conn.cursor()
         for win, data in (normalized.get("windows") or {}).items():
@@ -660,6 +662,11 @@ class Store:
                 (ts, win, data.get("utilization"), data.get("resets_at"),
                  eu.get("used_credits"), eu.get("monthly_limit"), eu.get("currency"),
                  data.get("label"), account))
+        self.conn.commit()
+
+    @_locked
+    def clear_snapshots(self, account: str):
+        self.conn.execute("DELETE FROM api_snapshots WHERE account = ?", (account,))
         self.conn.commit()
 
     @_locked

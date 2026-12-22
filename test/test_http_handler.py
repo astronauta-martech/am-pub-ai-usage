@@ -73,8 +73,10 @@ code, _ = req("/api/config", "POST", '{"intended_hours": 3}', headers={"Origin":
 check(code == 200 and server.Ctx.cfg["intended_hours"] == 3.0, "POST com Origin do proprio painel: 200 e aplicado")
 code, _ = req("/api/config", "POST", '{"intended_hours": 2}')
 check(code == 200 and server.Ctx.cfg["intended_hours"] == 2.0, "POST sem Origin (Stream Deck, curl): 200")
-code, body = req("/auth/start", headers={"Origin": "http://evil.example"})
-check(code == 403, "GET /auth/start com Origin de outro site: 403")
+code, body = req("/auth/start")
+check(code == 410, "GET /auth/start: nao existe mais login")
+code, body = req("/api/statusline", "POST", '{"on": true}', headers={"Origin": "http://evil.example"})
+check(code == 403, "outro site nao liga a linha de status")
 
 # --- validacao do /api/config -------------------------------------------------
 antes = dict(server.Ctx.cfg)
@@ -95,7 +97,7 @@ check(code == 415, "Content-Type text/plain: 415")
 code, _ = req("/api/config", "POST", "{" + '"a":1,' * 20000 + '"b":2}')
 check(code == 413, "corpo acima de 64 KB: 413")
 code, _ = req("/api/config", "POST", '{"intended_hours": 1, "refresh_seconds": 5}')
-check(code == 200 and server.Ctx.cfg["refresh_seconds"] == antes["refresh_seconds"], "chave desconhecida e' ignorada")
+check(code == 200 and "refresh_seconds" not in server.Ctx.cfg, "chave desconhecida e' ignorada")
 check(json.load(open(server.CONFIG_PATH))["intended_hours"] == 1, "config.json gravado com o valor validado")
 
 # --- NaN nunca sai -----------------------------------------------------------

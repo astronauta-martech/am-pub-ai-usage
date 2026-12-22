@@ -10,21 +10,14 @@ dessas sessoes no Codex continua sendo contado.
 import datetime as dt
 import glob
 import json
-import errors
 import os
 import threading
 import sqlite3
-import time
-import urllib.error
-import urllib.request
 
 
 HOME = os.path.expanduser("~")
 SESSIONS_GLOB = os.path.join(HOME, ".codex", "sessions", "**", "*.jsonl")
 IMPORTS_PATH = os.path.join(HOME, ".codex", "external_agent_session_imports.json")
-AUTH_PATH = os.path.join(HOME, ".codex", "auth.json")
-USAGE_URL = "https://chatgpt.com/backend-api/wham/usage"
-LIMIT_REFRESH_SECONDS = 300
 # Standard text API equivalence, verified 2026-09-05. No tool fees or Fast premium.
 API_PRICES = {
     "gpt-6-astra": (10, 1, 50),
@@ -73,10 +66,7 @@ class CodexUsage:
         self._files = {}
         self._imported_ids = set()
         self._imports_mtime = None
-        self._direct_limits = None
-        self._direct_snapshot_ts = None
-        self._last_limit_fetch = 0.0
-        self._api_error = None
+        self._last_limit_ts = None
         self._snapshot_path = snapshot_path
         # eventos das OUTRAS maquinas (machines.py): entram no historico,
         # nunca na queima nem no perfil por hora (que alimentam projecoes)
@@ -175,73 +165,47 @@ class CodexUsage:
             for path in set(self._files) - paths:
                 del self._files[path]
 
-    def refresh_limits(self, force=False):
-        """Consulta os limites da assinatura ChatGPT, nunca a API comercial.
+    def _limits_dos_registros(self):
+        """Ultimo limite que o proprio Codex anotou nos registros locais.
+        Chamar com o lock."""
+        ultimos = {}
+        for _, record in self._files.values():
+            if record.get("model_provider") != "openai":
+                continue
+            for timestamp, rate in record["limits"]:
+                key = rate.get("limit_id")
+                previous = ultimos.get(key)
+                if not previous or (timestamp or "") > (previous[0] or ""):
+                    ultimos[key] = (timestamp, rate)
 
-        Reusa o OAuth mantido pelo Codex e apenas le auth.json a cada consulta;
-        nao grava, renova nem persiste os tokens em outro lugar.
-        """
-        if not force and time.time() - self._last_limit_fetch < LIMIT_REFRESH_SECONDS:
+        def window(data):
+            if not data:
+                return None
+            return {"used_percent": data.get("used_percent"),
+                    "window_minutes": data.get("window_minutes"),
+                    "resets_at": _reset_iso(data.get("resets_at"))}
+        return [{"id": rate.get("limit_id"), "name": rate.get("limit_name"),
+                 "plan_type": rate.get("plan_type"),
+                 "primary": window(rate.get("primary")),
+                 "secondary": window(rate.get("secondary")),
+                 "credits": rate.get("credits"), "snapshot_ts": timestamp}
+                for timestamp, rate in sorted(ultimos.values(), key=lambda p: p[0] or "", reverse=True)]
+
+    def record_limits(self):
+        """Guarda no banco o limite novo que apareceu nos registros, para o
+        grafico e a projecao. Nenhuma credencial e' lida e nada sai da maquina."""
+        with self._lock:
+            limits = self._limits_dos_registros()
+        if not limits or not self._snapshot_path:
             return
-        self._last_limit_fetch = time.time()
-        try:
-            with open(AUTH_PATH, encoding="utf-8") as f:
-                auth = json.load(f)
-            tokens = auth.get("tokens") or {}
-            access = tokens.get("access_token")
-            account = tokens.get("account_id")
-            if not access or not account or auth.get("auth_mode") != "chatgpt":
-                raise ValueError("sessao ChatGPT do Codex nao encontrada")
-            req = urllib.request.Request(USAGE_URL, headers={
-                "Authorization": "Bearer " + access,
-                "ChatGPT-Account-ID": account,
-                "User-Agent": "claude-usage-panel/1.0",
-            })
-            with urllib.request.urlopen(req, timeout=12) as response:
-                raw = json.loads(response.read().decode("utf-8"))
-            limits = []
-            stamp = dt.datetime.now(dt.timezone.utc).isoformat()
-
-            def normalized(limit_id, name, rate, credits=None):
-                def window(data):
-                    if not data:
-                        return None
-                    return {
-                        "used_percent": data.get("used_percent"),
-                        "window_minutes": (data.get("limit_window_seconds") or 0) / 60,
-                        "resets_at": _reset_iso(data.get("reset_at")),
-                    }
-                return {
-                    "id": limit_id,
-                    "name": name,
-                    "plan_type": raw.get("plan_type"),
-                    "primary": window((rate or {}).get("primary_window")),
-                    "secondary": window((rate or {}).get("secondary_window")),
-                    "credits": credits,
-                    "snapshot_ts": stamp,
-                }
-
-            limits.append(normalized("codex", "Codex", raw.get("rate_limit"), raw.get("credits")))
-            for extra in raw.get("additional_rate_limits") or []:
-                limits.append(normalized(
-                    extra.get("metered_feature") or extra.get("limit_name"),
-                    extra.get("limit_name"), extra.get("rate_limit")))
-            with self._lock:
-                self._direct_limits = limits
-                self._direct_snapshot_ts = stamp
-                self._api_error = None
-            if self._snapshot_path:
-                with sqlite3.connect(self._snapshot_path) as db:
-                    db.execute("INSERT OR REPLACE INTO codex_limits VALUES (?, ?)", (stamp, json.dumps(limits)))
-                    db.execute("DELETE FROM codex_limits WHERE ts < ?", ((dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=90)).isoformat(),))
-        except (OSError, ValueError, urllib.error.URLError) as exc:
-            with self._lock:
-                if isinstance(exc, ValueError) and not isinstance(exc, json.JSONDecodeError):
-                    # sessao do Codex ausente: a mensagem ja e' legivel
-                    self._api_error, self._api_error_detail = (
-                        "Sessão ChatGPT do Codex não encontrada nesta máquina.", f"ValueError: {exc}")
-                else:
-                    self._api_error, self._api_error_detail = errors.humanize(exc)
+        stamp = max(l["snapshot_ts"] or "" for l in limits)
+        if not stamp or stamp == self._last_limit_ts:
+            return
+        self._last_limit_ts = stamp
+        corte = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=90)).isoformat()
+        with sqlite3.connect(self._snapshot_path) as db:
+            db.execute("INSERT OR REPLACE INTO codex_limits VALUES (?, ?)", (stamp, json.dumps(limits)))
+            db.execute("DELETE FROM codex_limits WHERE ts < ?", (corte,))
 
     @staticmethod
     def _scope_start(scope):
@@ -395,7 +359,6 @@ class CodexUsage:
         with self._lock:
             records = [entry[1] for entry in self._files.values()]
             events = []
-            latest_limits = {}
             native_sessions = set()
             resumed_imports = set()
             for record in records:
@@ -408,34 +371,8 @@ class CodexUsage:
                         resumed_imports.add(sid)
                     elif sid:
                         native_sessions.add(sid)
-                for timestamp, rate in record["limits"]:
-                    key = rate.get("limit_id")
-                    previous = latest_limits.get(key)
-                    if not previous or (timestamp or "") > (previous[0] or ""):
-                        latest_limits[key] = (timestamp, rate)
 
-            limits = []
-            for timestamp, rate in sorted(latest_limits.values(), key=lambda p: p[0] or "", reverse=True):
-                def window(data):
-                    if not data:
-                        return None
-                    return {
-                        "used_percent": data.get("used_percent"),
-                        "window_minutes": data.get("window_minutes"),
-                        "resets_at": _reset_iso(data.get("resets_at")),
-                    }
-                limits.append({
-                    "id": rate.get("limit_id"),
-                    "name": rate.get("limit_name"),
-                    "plan_type": rate.get("plan_type"),
-                    "primary": window(rate.get("primary")),
-                    "secondary": window(rate.get("secondary")),
-                    "credits": rate.get("credits"),
-                    "snapshot_ts": timestamp,
-                })
-
-            if self._direct_limits is not None:
-                limits = self._direct_limits
+            limits = self._limits_dos_registros()
             now = dt.datetime.now(dt.timezone.utc)
             recent = self._summarize(events, now - dt.timedelta(hours=2))
             local_events = events
@@ -461,8 +398,7 @@ class CodexUsage:
                 "native_sessions": len(native_sessions),
                 "resumed_imported_sessions": len(resumed_imports),
                 "ignored_imported_sessions": max(0, len(self._imported_ids) - len(resumed_imports)),
-                "limits_source": "chatgpt" if self._direct_limits is not None else "logs",
-                "limits_refresh_seconds": LIMIT_REFRESH_SECONDS,
-                "limits_error": self._api_error,
-                "limits_error_detail": getattr(self, "_api_error_detail", None),
+                "limits_source": "logs",
+                "limits_error": None,
+                "limits_error_detail": None,
             }

@@ -1,8 +1,8 @@
 """
 server.py — monta o estado do painel e serve o dashboard em localhost.
-Poller em thread separada chama a API de uso em ritmo adaptativo (mais rapido
-perto do limite, mais lento com folga) e grava snapshots; o servidor le sempre o
-ultimo snapshot do banco, entao a interface nunca depende da rede.
+Tudo sai de arquivos deste computador: os registros de uso do Claude Code e do
+Codex e o limite que os programas do Claude ja entregam (limits.py). O painel
+nao tem login, nao le credencial e nao fala com os servidores das contas.
 """
 
 import datetime as dt
@@ -19,23 +19,22 @@ from datetime import timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import accounts as accounts_mod
-import auth
 import claude_sessions
 import codex_usage
 import hwmon
 import forecast
+import limits
 import machines
 import store as store_mod
-import usage_api
-import errors
+import statusline
 import updates
 import re
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 WEB_DIST = os.path.join(HERE, "web", "dist")  # build do frontend React/Konsta
 
-LEGACY_WINDOW_KEYS = usage_api.LEGACY_WINDOW_KEYS
-WINDOW_LABELS = usage_api.WINDOW_LABELS
+LEGACY_WINDOW_KEYS = limits.LEGACY_WINDOW_KEYS
+WINDOW_LABELS = limits.WINDOW_LABELS
 # Rotulos das cotas do Claude em quotas[] (mesmo padrao "produto · janela"
 # das do Codex). Janelas por modelo usam o nome que o servidor manda.
 QUOTA_LABELS = {"five_hour": "Sessão · 5 horas", "seven_day": "Semana · 7 dias",
@@ -47,51 +46,23 @@ class Ctx:
     # Ctx tambem e' o estado de leitura da conta PRINCIPAL do Claude (mesmos
     # campos de accounts.Runtime); as outras contas tem um Runtime proprio.
     id = accounts_mod.PRINCIPAL
+    source = None    # "terminal" | "app": de onde veio a ultima leitura
     accounts = None  # accounts.AccountManager
-    logins = None    # accounts.LoginBroker
     hw = None        # hwmon.HardwareMonitor
     sessions = claude_sessions.SessionMap()
     store = None
     codex = None
-    sync = None      # machines.MachineSync quando sync_dir esta configurado
+    sync = None      # machines.MachineSync quando a soma de computadores esta ligada
     db_path = None   # onde o sqlite esta' de verdade (vai no log e no /api/health)
-    token_path = None
+    data_dir = None
     cfg = None
-    token_store = None
-    last_error = None         # frase pra UI (errors.humanize)
-    last_error_detail = None  # 'Tipo: mensagem original', so' pra depuracao
-    last_poll = None
-    auth_connected = False
-    _login_thread = None
     fx_rate = None   # cotacao USD->BRL (cache de 1h)
     fx_ts = 0.0
-    profile = None   # perfil da conta (cache de 6h) — p/ detectar a licenca
-    profile_ts = 0.0
-    rate_limited = False   # 429 em curso (transitorio, NAO e desconexao)
-    rate_limit_hits = 0    # 429s seguidos — alimenta o backoff exponencial
-    next_poll_at = 0.0     # timestamp do proximo poll permitido
-    boot_retries = 0       # falhas antes da PRIMEIRA leitura boa (pos-boot)
-    ignored_logged = False # ja avisou (uma vez por boot) o que a API manda e nao vira cota
 
 
-# Ritmo do poll da API de uso. NAO e configuravel de proposito: o limite de
-# requisicoes e da CONTA INTEIRA (cada sessao aberta do Claude Code soma no
-# mesmo balde), entao deixar o usuario baixar o intervalo so derruba o painel.
-#
-# Ele e adaptativo porque o numero so precisa estar fresco quando muda decisao.
-# Perto do teto ele anda ~1 ponto/min em uso pesado, entao 5 min de defasagem
-# viram 5 pontos de erro — exatamente na hora de decidir se continua. Com folga,
-# a mesma defasagem nao muda nada e o que importa e poupar requisicao.
-POLL_HOT = 90                # >= 80% usado: leitura quase ao vivo
-POLL_WARM = 180              # 50-80%: ritmo intermediario
-POLL_COLD = 300              # < 50%: economiza requisicoes
-POLL_SECONDS = POLL_COLD     # ritmo de referencia / fallback
-BACKOFF_MAX_S = 1800         # teto do backoff quando toma 429 (30 min)
-MANUAL_MIN_INTERVAL_S = 60   # intervalo minimo entre "Atualizar" manuais
-
-# Uma leitura por vez: sem isso o botao Atualizar dispara em paralelo com o
-# poller e as duas requisicoes contam dobrado no rate limit.
-_poll_lock = threading.Lock()
+# Varias sessoes do Claude Code podem entregar o limite ao mesmo tempo, e a
+# varredura do aplicativo roda em paralelo: uma gravacao por vez.
+_limits_lock = threading.Lock()
 
 
 FX_URL = "https://economia.awesomeapi.com.br/json/last/USD-BRL"
@@ -181,6 +152,10 @@ def valida_config(body):
                 return None, "layout.preset invalido"
             lay["preset"] = preset
             out["layout"] = lay
+    if "theme" in body:
+        if body["theme"] not in ("auto", "claro", "escuro"):
+            return None, "theme: use auto, claro ou escuro"
+        out["theme"] = body["theme"]
     if "plan" in body:
         v = body["plan"]
         if v is not None and v not in PLANOS:
@@ -232,15 +207,21 @@ def _claude_states(latest, hourly_profile, rt=None) -> dict:
     as por modelo (seven_day_model:*) e as sem dado (viram INDETERMINADO em
     vez de sumir)."""
     states = {}
+    agora = time.time()
+    ts = limits.parse_ts(latest["ts"]) if latest else None
     for key, wd in ((latest or {}).get("windows") or {}).items():
-        hrs = usage_api.window_hours_for(key)
-        util = wd.get("utilization")
+        hrs = limits.window_hours_for(key)
+        # a janela renovou depois da leitura: o valor guardado ja nao vale, e
+        # ninguem mediu o novo. Fica sem numero em vez de mostrar o velho.
+        renovou = wd.get("utilization") is not None and limits.expirada(key, wd, ts, agora)
+        util = None if renovou else wd.get("utilization")
         snap_rate = Ctx.store.snapshot_rate(key, **_kw(rt)) if util is not None else None
         st = forecast.smart_project_window(util, wd.get("resets_at"), hrs,
                                            hourly_profile, snap_rate=snap_rate)
         st["label"] = wd.get("label") or WINDOW_LABELS.get(key) or key
         st["window"] = key
         st["window_hours"] = hrs
+        st["renewed"] = renovou
         states[key] = st
     return states
 
@@ -283,13 +264,16 @@ def _codex_states(cg) -> list:
                     if lw and lw.get("used_percent") is not None:
                         series.append((h.get("ts"), lw.get("used_percent")))
             rate = forecast.series_rate(series)
-            st = forecast.smart_project_window(w.get("used_percent"), w.get("resets_at"),
+            renovou = w.get("used_percent") is not None and limits.expirada(
+                "five_hour" if hrs <= 5 else "seven_day", w, limits.parse_ts(limit.get("snapshot_ts")), time.time())
+            st = forecast.smart_project_window(None if renovou else w.get("used_percent"), w.get("resets_at"),
                                                hrs, profile, snap_rate=rate)
             st.update({
                 "key": f"codex:{limit.get('id')}:{wk}",
                 "label": f"{short} · {_hours_label(hrs)}",
                 "product": limit.get("name"),
                 "window_hours": hrs,
+                "renewed": renovou,
                 "snapshot_ts": limit.get("snapshot_ts"),
             })
             out.append(st)
@@ -313,6 +297,7 @@ def _quota_item(provider, key, source_key, label, product, window_hours, st, sna
         "rate": st.get("rate"),
         "eta_100": st.get("eta_100"),
         "smart": st.get("smart"),
+        "renewed": bool(st.get("renewed")),
         "snapshot_ts": snapshot_ts,
     }
 
@@ -323,7 +308,7 @@ def _claude_order(key):
         return (0, key)
     if key == "seven_day":
         return (1, key)
-    if key.startswith(usage_api.MODEL_WINDOW_PREFIX):
+    if key.startswith(limits.MODEL_WINDOW_PREFIX):
         return (2, key)
     return (3, key)
 
@@ -333,7 +318,7 @@ def _quotas(claude_states, codex_states, snapshot_ts) -> list:
     items = []
     for key in sorted(claude_states, key=_claude_order):
         st = claude_states[key]
-        if key.startswith(usage_api.MODEL_WINDOW_PREFIX):
+        if key.startswith(limits.MODEL_WINDOW_PREFIX):
             product = st.get("label")
             label = f"{product} · 7 dias"
         else:
@@ -428,23 +413,23 @@ def build_state() -> dict:
     history = {sc: _with_brl(Ctx.store.scope_summary(sc), fx)
                for sc in ("geral", "mes", "semana", "dia")}
 
-    org = (Ctx.profile or {}).get("organization") or {}
-    plan = {
-        "selected": cfg.get("plan"),
-        "detected": detect_plan(Ctx.profile),
-        "org_name": org.get("name"),
-        "rate_limit_tier": org.get("rate_limit_tier"),
-        "seat_tier": org.get("seat_tier"),
-    }
+    conta = Ctx.accounts.get(accounts_mod.PRINCIPAL) if Ctx.accounts else {}
+    plan = {"selected": cfg.get("plan"), "detected": conta.get("plan"),
+            "org_name": conta.get("org_name")}
 
     return {
         "generated_at": dt.datetime.now(timezone.utc).isoformat(),
         "snapshot_ts": latest["ts"] if latest else None,
-        "auth_connected": Ctx.auth_connected,
-        "rate_limited": Ctx.rate_limited,
-        "retry_in": max(0, int(Ctx.next_poll_at - time.time())) if Ctx.rate_limited else 0,
-        "last_error": Ctx.last_error,
-        "last_error_detail": Ctx.last_error_detail,
+        # nomes herdados das versoes com login: os clientes ja publicados (Stream
+        # Deck, app nativo) leem estes campos. Hoje "conectada" quer dizer "ha
+        # uma leitura do limite que ainda vale".
+        "auth_connected": _tem_leitura(states),
+        "rate_limited": False,
+        "retry_in": 0,
+        "last_error": None,
+        "last_error_detail": None,
+        "limit_source": _fonte(Ctx, latest),
+        "statusline": statusline.status(),
         "windows": windows_out,
         "quotas": quotas,
         "switch": verdict,
@@ -460,20 +445,28 @@ def build_state() -> dict:
         "plan": plan,
         "accounts": _accounts_state(fx, chatgpt) if Ctx.accounts else None,
         "update": updates.state(),
-        "config": {"refresh_seconds": _poll_interval(),
+        "config": {"refresh_seconds": SCAN_INTERVAL,
                    "intended_hours": cfg.get("intended_hours"),
                    "currency": cfg.get("currency"),
                    "usd_brl": fx,
                    "subscription_brl": cfg.get("subscription_brl"),
                    "chatgpt_subscription_brl": cfg.get("chatgpt_subscription_brl"),
                    "layout": cfg.get("layout"),
+                   "theme": cfg.get("theme") or "auto",
                    "chatgpt_extra_brl": cfg.get("chatgpt_extra_brl") if cfg.get("chatgpt_extra_month") == dt.datetime.now().strftime("%Y-%m") else None},
     }
 
 
-def _email(profile):
-    acct = (profile or {}).get("account") or {}
-    return acct.get("email") or acct.get("email_address")
+def _tem_leitura(states) -> bool:
+    return any(st.get("utilization") is not None for st in states.values())
+
+
+def _fonte(rt, latest):
+    """De onde veio a ultima leitura. Depois de reiniciar, deduz: so' a linha de
+    status traz o horario de renovacao."""
+    if not latest:
+        return None
+    return rt.source or ("terminal" if any(w.get("resets_at") for w in latest["windows"].values()) else "app")
 
 
 def _account_summary(acc, fx=None, chatgpt=None, full=True):
@@ -488,272 +481,168 @@ def _account_summary(acc, fx=None, chatgpt=None, full=True):
            else (os.path.basename(acc["app"]) if acc.get("app") else None)}
     if acc["provider"] == "claude":
         rt = Ctx.accounts.runtime(acc["id"])
-        org = (rt.profile or {}).get("organization") or {}
-        login = Ctx.logins.state_of(acc["id"]) if Ctx.logins else None
-        has_token = bool(rt.token_store and rt.token_store.load())
+        latest = Ctx.store.latest_state(**_kw(rt))
+        states = _claude_states(latest, Ctx.store.hour_of_day_avg(), rt) if full else {}
+        lida = _tem_leitura(states) if full else bool(latest)
         out.update({
-            "connected": bool(rt.auth_connected),
-            "has_token": has_token,
-            "rate_limited": rt.rate_limited,
-            "last_error": rt.last_error,
-            "email": _email(rt.profile),
-            "org_name": org.get("name"),
-            "plan": detect_plan(rt.profile),
-            "login": login,
-            "snapshot_ts": None,
+            "connected": lida,
+            "has_token": lida,  # nome antigo, lido pelo Stream Deck e app nativo
+            "rate_limited": False,
+            "last_error": None,
+            "org": acc.get("org"),
+            "email": acc.get("email"),
+            "org_name": acc.get("org_name"),
+            "plan": acc.get("plan"),
+            "limit_source": _fonte(rt, latest),
+            "snapshot_ts": latest["ts"] if latest else None,
             "quotas": [],
         })
         if full:
-            latest = Ctx.store.latest_state(**_kw(rt))
-            states = _claude_states(latest, Ctx.store.hour_of_day_avg(), rt)
-            out["snapshot_ts"] = latest["ts"] if latest else None
             out["quotas"] = _quotas(states, [], out["snapshot_ts"])
             out["extra_usage"] = _extra_usage(latest, states, fx, Ctx.cfg, rt)
     else:
         cg = chatgpt if chatgpt is not None else (Ctx.codex.state() if (full and Ctx.codex) else None)
-        limits = (cg or {}).get("limits") or []
+        limits_cg = (cg or {}).get("limits") or []
         out.update({
-            "connected": bool(limits),
-            "has_token": bool(limits),
+            "connected": bool(limits_cg),
+            "has_token": bool(limits_cg),
             "rate_limited": False,
-            "last_error": (cg or {}).get("limits_error"),
+            "last_error": None,
             "email": None,
-            "plan": (limits[0].get("plan_type") if limits else None),
-            "login": None,
+            "plan": (limits_cg[0].get("plan_type") if limits_cg else None),
+            "snapshot_ts": (limits_cg[0].get("snapshot_ts") if limits_cg else None),
             "quotas": _quotas({}, _codex_states(cg), None) if (full and cg) else [],
         })
     return out
 
 
 def _accounts_state(fx=None, chatgpt=None, full=True):
-    lst = [_account_summary(a, fx, chatgpt, full) for a in Ctx.accounts.accounts]
-    # mesmo e-mail em duas contas = login feito no navegador errado
-    vistos = {}
-    for a in lst:
-        if a.get("email"):
-            vistos.setdefault(a["email"].lower(), []).append(a["id"])
-    for a in lst:
-        a["duplicate_of"] = None
-        if a.get("email"):
-            outros = [i for i in vistos[a["email"].lower()] if i != a["id"]]
-            a["duplicate_of"] = outros[0] if outros else None
-    return lst
+    return [_account_summary(a, fx, chatgpt, full) for a in Ctx.accounts.accounts]
 
 
-# --- poller ------------------------------------------------------------------
+# --- limites -----------------------------------------------------------------
 
-def refresh_profile(log=print, rt=None):
-    """Perfil da conta, cacheado por 6h — muda raramente."""
-    rt = rt or Ctx
-    if time.time() - rt.profile_ts < 6 * 3600:
-        return
-    try:
-        rt.profile = usage_api.fetch_profile(rt.token_store, log=log)
-        rt.profile_ts = time.time()
-    except Exception as e:
-        rt.profile_ts = time.time() - 5.5 * 3600  # tenta de novo em ~30min
-        log(f"[profile] indisponivel: {e}")
-
-
-def detect_plan(profile):
-    """Mapeia (organization_type, rate_limit_tier) num id de licenca conhecido."""
-    org = (profile or {}).get("organization") or {}
-    acct = (profile or {}).get("account") or {}
-    ot = (org.get("organization_type") or "").lower()
-    tier = (org.get("rate_limit_tier") or "").lower()
-    if "enterprise" in ot:
-        return "enterprise"
-    if "team" in ot:
-        # assento com limites estilo Max = premium (Claude Code incluso)
-        return "team_premium" if "max" in tier else "team_standard"
-    if acct.get("has_claude_max") or "max" in ot or "max" in tier:
-        return "max_20x" if "20x" in tier else "max_5x"
-    if acct.get("has_claude_pro") or "pro" in tier:
-        return "pro"
-    return None
+def registra_limite(src, windows, ts, origem, log=print):
+    """Grava uma leitura do limite na conta certa. Devolve a conta, ou None se
+    ainda nao da para saber de quem e'."""
+    if not windows:
+        return None
+    with _limits_lock:
+        acc = Ctx.accounts.account_for(src)
+        if acc is None:
+            return None
+        rt = Ctx.accounts.runtime(acc["id"])
+        anterior = Ctx.store.latest_state(**_kw(rt))
+        ant_ts = limits.parse_ts(anterior["ts"]) if anterior else None
+        if ant_ts is not None and ts <= ant_ts:
+            return acc  # ja temos coisa mais nova
+        junto = limits.juntar(anterior, windows, ts)
+        if junto:
+            Ctx.store.insert_snapshot({"windows": junto}, when=ts, **_kw(rt))
+            rt.source = origem
+        return acc
 
 
-def _retry_after_falha(rt=None):
-    """Quanto esperar depois de uma falha que NAO e rate limit.
-
-    Enquanto nunca houve uma leitura boa, a causa provavel e ambiente (rede ou
-    disco ainda subindo depois do boot), nao credencial morta — entao tenta de
-    novo rapido, dobrando ate o ritmo normal. Se a credencial estiver mesmo
-    morta, converge para 5 min em vez de martelar."""
-    rt = rt or Ctx
-    if rt.last_poll is None:
-        rt.boot_retries += 1
-        return min(POLL_COLD, 15 * (2 ** (rt.boot_retries - 1)))
-    return POLL_COLD
+_apps_vistos = {}
 
 
-def _poll_interval(rt=None):
-    """Escolhe o ritmo pelo pico de utilizacao do ultimo snapshot."""
-    try:
-        latest = Ctx.store.latest_state(**_kw(rt))
-        janelas = (latest or {}).get("windows") or {}
-        pico = max((w.get("utilization") or 0) for w in janelas.values()) if janelas else 0
-    except Exception:
-        pico = 0
-    if pico >= 80:
-        return POLL_HOT
-    if pico >= 50:
-        return POLL_WARM
-    return POLL_COLD
+def le_aplicativos(log=print):
+    """Le o historico de limite dos aplicativos do Claude deste computador."""
+    achadas = limits.from_apps()
+    perfil = limits.terminal_profile()
+    for a in achadas:
+        if perfil and perfil["org"] == a["org"]:
+            a.update({k: v for k, v in perfil.items() if v})
+        # reprocessa quando a leitura e' nova ou quando a conta acabou de ser escolhida
+        dona = Ctx.accounts.by_org(a["org"])
+        chave = (a["ts"], dona["id"] if dona else None, a.get("plan"))
+        if _apps_vistos.get(a["org"]) == chave:
+            continue
+        acc = registra_limite(a, a["windows"], a["ts"], "app", log)
+        _apps_vistos[a["org"]] = (a["ts"], acc["id"] if acc else None, a.get("plan"))
+    return achadas
 
 
-def _schedule_backoff(retry_after=None, rt=None):
-    """Espera crescente depois de um 429, respeitando o Retry-After do servidor."""
-    rt = rt or Ctx
-    rt.rate_limit_hits += 1
-    espera = POLL_SECONDS * (2 ** (rt.rate_limit_hits - 1))
-    if retry_after:
-        espera = max(espera, float(retry_after))
-    espera = min(BACKOFF_MAX_S, espera)
-    rt.next_poll_at = time.time() + espera
-    return espera
+def fontes_encontradas():
+    """Contas vistas neste computador, para a pessoa ligar a um nome."""
+    out = {}
+    for a in limits.from_apps():
+        out[a["org"]] = {"org": a["org"], "app": a["app"], "email": None}
+    p = limits.terminal_profile()
+    if p:
+        out.setdefault(p["org"], {"org": p["org"], "app": "Terminal", "email": None})
+        out[p["org"]]["email"] = p.get("email")
+    for f in out.values():
+        dona = Ctx.accounts.by_org(f["org"])
+        f["account"] = dona["id"] if dona else None
+        f["email"] = f["email"] or (dona or {}).get("email")
+    return list(out.values())
 
 
-def poll_once(log=print, rt=None):
-    """Escaneia logs e grava um snapshot da API.
-
-    Regra central: 429 NAO e desconexao. O token segue valido; o que houve foi
-    limite de requisicoes da conta. Marcar auth_connected=False aqui fazia o
-    painel pedir reconexao, e reconectar gera MAIS requisicoes — o remedio
-    piorava a doenca."""
-    if not _poll_lock.acquire(blocking=False):
-        log("[poll] ja existe uma leitura em andamento, pulando")
-        return
-    rt = rt or Ctx
-    principal = rt is Ctx
-    try:
-        if principal:
-            refresh_fx(log)
-            updates.check(log=log)
-            try:
-                Ctx.store.scan(log=lambda *a: None)
-            except Exception as e:
-                log(f"[poll:{rt.id}] scan falhou: {e}")
-        if rt.token_store is not None and rt.token_store.load() is None and not principal:
-            # conta extra ainda sem login: nao ha o que ler
-            rt.auth_connected = False
-            rt.last_error = None
-            rt.next_poll_at = time.time() + 30
-            return
-        refresh_profile(log, rt)
-        try:
-            raw = usage_api.fetch_usage(rt.token_store, log=log)
-            norm = usage_api.normalize(raw)
-            Ctx.store.insert_snapshot(norm, **_kw(rt))
-            if not rt.ignored_logged and (norm.get("ignored_keys") or norm.get("ignored_limits")):
-                # uma vez por boot: o que a API mandou e nao virou cota. Foi a
-                # falta disto que escondeu a janela por modelo por semanas.
-                log(f"[usage] chaves da API que nao viram cota: {norm.get('ignored_keys')}; "
-                    f"limits[] ignorados: {norm.get('ignored_limits')}")
-                rt.ignored_logged = True
-            rt.auth_connected = True
-            rt.rate_limited = False
-            rt.rate_limit_hits = 0
-            rt.last_error = None
-            rt.last_error_detail = None
-            rt.last_poll = time.time()
-            rt.boot_retries = 0
-            rt.next_poll_at = time.time() + _poll_interval(rt)
-        except usage_api.RateLimited as e:
-            # transitorio: preserva auth_connected e o ultimo snapshot bom
-            espera = _schedule_backoff(e.retry_after, rt)
-            rt.rate_limited = True
-            rt.last_error = (
-                f"Limite de requisições da conta; nova tentativa em {int(espera)}s.")
-            rt.last_error_detail = f"RateLimited: retry_after={e.retry_after}"
-            log(f"[poll:{rt.id}] 429 ({rt.rate_limit_hits}x), aguardando {int(espera)}s")
-        except auth.TransientAuthError as e:
-            espera = _schedule_backoff(rt=rt)
-            rt.rate_limited = True
-            rt.last_error = f"Renovação do token adiada; nova tentativa em {int(espera)}s."
-            rt.last_error_detail = f"TransientAuthError: {e}"
-            log(f"[poll:{rt.id}] falha transitoria ao renovar: {e}")
-        except auth.AuthError as e:
-            rt.auth_connected = False
-            rt.rate_limited = False
-            rt.last_error = "Conta desconectada: é preciso reconectar."
-            rt.last_error_detail = f"AuthError: {e}"
-            rt.next_poll_at = time.time() + _retry_after_falha(rt)
-            log(f"[poll:{rt.id}] sem token valido: {e}")
-        except Exception as e:
-            # rede/servidor: nao mexe em auth_connected, so tenta mais tarde
-            espera = _retry_after_falha(rt)
-            rt.last_error, rt.last_error_detail = errors.humanize(e, retry_in=espera)
-            rt.next_poll_at = time.time() + espera
-            log(f"[poll:{rt.id}] erro: {rt.last_error_detail}")
-    finally:
-        _poll_lock.release()
-
-
-def _runtimes():
-    if not Ctx.accounts:
-        return [Ctx]
-    return [Ctx.accounts.runtime(a["id"]) for a in Ctx.accounts.claude_accounts()]
-
-
-def poller_loop():
-    while True:
-        time.sleep(5)
-        for rt in _runtimes():
-            if rt and time.time() >= rt.next_poll_at:
-                poll_once(rt=rt)
-
-
-def _poll_account_now(aid):
-    """Depois de um login: le a conta na hora."""
-    rt = Ctx.accounts.runtime(aid) if Ctx.accounts else None
-    if rt is not None:
-        rt.profile_ts = 0.0
-        rt.rate_limit_hits = 0
-        poll_once(rt=rt)
+def _logins_antigos():
+    """Arquivos de login que versoes ate' a 5.x guardavam. Nao sao mais lidos;
+    o painel oferece apagar."""
+    if not Ctx.data_dir:
+        return []
+    import glob
+    nomes = [os.path.join(Ctx.data_dir, "token.json"), os.path.join(HERE, "token.json")]
+    nomes += glob.glob(os.path.join(Ctx.data_dir, "accounts", "*", "token.json"))
+    return [n for n in nomes if os.path.isfile(n)]
 
 
 SCAN_INTERVAL = 10  # scan incremental frequente para o total "quase em tempo real"
+
+
+def scan_once(log=lambda *a: None):
+    Ctx.store.scan(log=log)
+    le_aplicativos(log)
+    if Ctx.codex:
+        Ctx.codex.scan()
+        Ctx.codex.record_limits()
+    if Ctx.sync:
+        Ctx.sync.run_once()  # publica no maximo 1x/min; le as outras sempre
 
 
 def scan_loop():
     while True:
         time.sleep(SCAN_INTERVAL)
         try:
-            Ctx.store.scan(log=lambda *a: None)
-            if Ctx.codex:
-                Ctx.codex.scan()
-                Ctx.codex.refresh_limits()
-            if Ctx.sync:
-                Ctx.sync.run_once()  # publica no maximo 1x/min; le as outras sempre
+            scan_once()
         except Exception as e:
             print(f"[scan_loop] {e}")
 
 
-def start_login(aid=accounts_mod.PRINCIPAL, open_browser=True):
-    """Gera o link de login da conta. Com open_browser, abre no navegador
-    padrao; sem, o painel mostra o link para copiar e colar em outro perfil."""
-    rt = Ctx.accounts.runtime(aid)
-    if rt is None:
-        raise KeyError(aid)
-    url = Ctx.logins.start(aid, rt.token_store)
-    if open_browser:
+def rede_loop():
+    """As duas unicas consultas de rede do painel, ambas publicas e sem dado da
+    pessoa: cotacao do dolar e aviso de versao nova."""
+    while True:
         try:
-            import webbrowser
-            webbrowser.open(url)
-        except Exception:
-            pass
-    return url
+            refresh_fx()
+            updates.check(log=print)
+        except Exception as e:
+            print(f"[rede_loop] {e}")
+        time.sleep(300)
 
 
-def start_login_thread():
-    """Compatibilidade: /auth/start (app nativo, widget antigo) = principal."""
-    try:
-        start_login(accounts_mod.PRINCIPAL, True)
-    except Exception as e:
-        msg, detail = errors.humanize(e)
-        Ctx.last_error = f"Falha ao reconectar a conta: {msg}"
-        Ctx.last_error_detail = f"login: {detail}"
+_sync_lock = threading.Lock()
+
+
+def liga_soma(pasta, nome):
+    pasta, nome = machines.prepara_pasta(pasta, nome)
+    with _sync_lock:
+        Ctx.cfg.update(sync_dir=pasta, machine_name=nome)
+        save_config(Ctx.cfg)
+        Ctx.sync = machines.MachineSync(Ctx.store, Ctx.codex, pasta, nome)
+        Ctx.sync.run_once(force=True)
+
+
+def desliga_soma():
+    with _sync_lock:
+        antiga, Ctx.sync = Ctx.sync, None
+        Ctx.cfg["sync_dir"] = None
+        save_config(Ctx.cfg)
+        if antiga:
+            antiga.desligar()
 
 
 # --- HTTP handler ------------------------------------------------------------
@@ -830,14 +719,14 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         p = self.path.split("?")[0]
-        if not self._guarda(escrita=(p == "/auth/start")):
+        if not self._guarda():
             return
         try:
             if p == "/api/health":
                 self._send(200, _json({"app": "ai-usage", "protocol": 1,
                                        "version": updates.current_version(),
-                                       "features": ["quotas", "brl", "label", "errors", "update", "machines"],
-                                       "db": Ctx.db_path, "token": Ctx.token_path}))
+                                       "features": ["quotas", "brl", "label", "update", "machines", "no-login"],
+                                       "db": Ctx.db_path}))
             elif p == "/api/state":
                 self._send(200, _json(build_state()))
             elif p == "/api/total":
@@ -854,13 +743,14 @@ class Handler(BaseHTTPRequestHandler):
                 }
                 self._send(200, _json(out))
             elif p == "/auth/start":
-                start_login_thread()
-                self._send(200, _json({"started": True}))
+                self._send(410, _json({"error": "esta versão não tem login: abra o painel"}))
             elif p == "/api/accounts":
                 self._send(200, _json({
                     "accounts": _accounts_state(fx_rate()),
                     "apps": accounts_mod.list_apps(),
                     "onboarded": Ctx.accounts.onboarded,
+                    "found": fontes_encontradas(),
+                    "old_login": len(_logins_antigos()),
                 }))
             elif p.startswith("/api/accounts/") and p.endswith("/icon"):
                 acc = Ctx.accounts.get(p.split("/")[3])
@@ -873,6 +763,12 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(200, _json(returns_period(self._query())))
             elif p == "/api/usage":
                 self._send(200, _json(usage_period(self._query())))
+            elif p == "/api/machines":
+                self._send(200, _json({
+                    "sync": Ctx.sync.info() if Ctx.sync else None,
+                    "name": Ctx.cfg.get("machine_name") or machines.default_machine_name(),
+                    "suggestions": machines.pastas_sugeridas(),
+                    "locked": bool(os.environ.get("AI_USAGE_SYNC_DIR"))}))
             elif p == "/api/hardware":
                 self._send(200, _json(Ctx.hw.state() if Ctx.hw else {"available": False}))
             else:
@@ -925,8 +821,6 @@ class Handler(BaseHTTPRequestHandler):
             if erro:
                 self._send(erro[0], _json({"error": erro[1]}))
                 return
-            # refresh_seconds saiu de proposito: o ritmo da API e fixo
-            # (POLL_SECONDS) para nao estourar o limite da conta.
             mudancas, erro = valida_config(body)
             if erro:
                 self._send(400, _json({"error": erro}))
@@ -937,30 +831,61 @@ class Handler(BaseHTTPRequestHandler):
             save_config(Ctx.cfg)
             self._send(200, _json({"ok": True, "config": Ctx.cfg}))
         elif p == "/api/refresh":
-            # respeita o backoff e um intervalo minimo: o botao Atualizar nao
-            # pode virar um jeito de furar o rate limit da conta
-            agora = time.time()
-            espera = Ctx.next_poll_at - agora
-            minimo = max(30, min(MANUAL_MIN_INTERVAL_S, _poll_interval() // 2))
-            recente = Ctx.last_poll and (agora - Ctx.last_poll) < minimo
-            if Ctx.rate_limited and espera > 0:
-                self._send(200, _json({
-                    "ok": False, "reason": "rate_limited",
-                    "retry_in": int(espera)}))
-            elif recente:
-                restante = minimo - (agora - Ctx.last_poll)
-                self._send(200, _json({
-                    "ok": False, "reason": "muito_recente",
-                    "retry_in": int(restante)}))
-            else:
-                poll_once()
-                if Ctx.codex:
-                    Ctx.codex.scan()
-                    Ctx.codex.refresh_limits(force=True)
-                self._send(200, _json({"ok": True}))
+            _apps_vistos.clear()
+            scan_once()
+            self._send(200, _json({"ok": True}))
+        elif p == statusline.ROTA:
+            self._recebe_statusline()
+        elif p in ("/api/statusline", "/api/machines", "/api/old-login/delete"):
+            self._post_ligacoes(p)
         else:
             self._send(404, "not found", "text/plain")
 
+
+    def _recebe_statusline(self):
+        """O Claude Code entrega o JSON da linha de status; a resposta e' o que
+        aparece no rodape do terminal. Nunca devolve erro para la'."""
+        texto = ""
+        body, erro = self._corpo_json()
+        if not erro:
+            janelas = limits.from_statusline(body)
+            texto = limits.statusline_text(janelas)
+            perfil = limits.terminal_profile()
+            if janelas and perfil:
+                registra_limite(dict(perfil, app="Terminal"), janelas, time.time(), "terminal")
+        self._send(200, texto, "text/plain; charset=utf-8")
+
+    def _post_ligacoes(self, p):
+        """O que a pessoa liga e desliga em Configuracoes."""
+        body, erro = self._corpo_json()
+        if erro or not isinstance(body, dict):
+            erro = erro or (400, "corpo precisa ser um objeto JSON")
+            self._send(erro[0], _json({"error": erro[1]}))
+            return
+        try:
+            if p == "/api/statusline":
+                if body.get("on"):
+                    statusline.ligar(self.server.server_address[1], Ctx.data_dir)
+                else:
+                    statusline.desligar(Ctx.data_dir)
+                self._send(200, _json({"ok": True, "statusline": statusline.status()}))
+            elif p == "/api/machines":
+                if os.environ.get("AI_USAGE_SYNC_DIR"):
+                    raise ValueError("a pasta está fixada por AI_USAGE_SYNC_DIR neste computador")
+                if body.get("off"):
+                    desliga_soma()
+                else:
+                    liga_soma(body.get("dir"), body.get("name"))
+                self._send(200, _json({"ok": True, "sync": Ctx.sync.info() if Ctx.sync else None}))
+            else:
+                for arq in _logins_antigos():
+                    os.remove(arq)
+                self._send(200, _json({"ok": True}))
+        except ValueError as e:
+            self._send(400, _json({"error": str(e)}))
+        except OSError as e:
+            print(f"[http] {p}: {e}")
+            self._send(400, _json({"error": "o computador não deixou gravar esse arquivo"}))
 
     def _post_accounts(self, p):
         body, erro = self._corpo_json()
@@ -977,9 +902,6 @@ class Handler(BaseHTTPRequestHandler):
                 am.onboarded = bool(body.get("done", True))
                 am.save()
                 self._send(200, _json({"ok": True}))
-            elif p == "/api/accounts":
-                acc = am.create(body.get("provider", "claude"), body.get("name"))
-                self._send(200, _json({"ok": True, "account": _account_summary(acc, full=False)}))
             elif p == "/api/accounts/terminal":
                 aid = body.get("id")
                 if not am.get(aid) or am.get(aid)["provider"] != "claude":
@@ -1001,13 +923,13 @@ class Handler(BaseHTTPRequestHandler):
                 acc = am.get(aid)
                 if not acc:
                     raise KeyError(aid)
-                if acao == "login":
-                    if acc["provider"] != "claude":
-                        raise ValueError("o ChatGPT usa o login do Codex desta maquina")
-                    url = start_login(aid, bool(body.get("open", True)))
-                    self._send(200, _json({"ok": True, "url": url}))
-                elif acao == "disconnect":
-                    am.disconnect(aid)
+                if acao == "source":
+                    antes = acc.get("org")
+                    am.link(aid, body.get("org"))
+                    if antes and antes != body.get("org"):
+                        Ctx.store.clear_snapshots(aid)  # eram de outra conta
+                    _apps_vistos.clear()
+                    le_aplicativos()
                     self._send(200, _json({"ok": True}))
                 elif acao == "delete":
                     am.remove(aid)
@@ -1016,13 +938,6 @@ class Handler(BaseHTTPRequestHandler):
                     if not acc.get("app"):
                         raise ValueError("escolha no painel qual aplicativo abre esta conta")
                     accounts_mod.open_app(acc["app"])
-                    self._send(200, _json({"ok": True}))
-                elif acao == "refresh":
-                    rt = am.runtime(aid)
-                    if rt is not None and not rt.rate_limited:
-                        threading.Thread(target=_poll_account_now, args=(aid,), daemon=True).start()
-                    elif acc["provider"] == "codex" and Ctx.codex:
-                        Ctx.codex.refresh_limits(force=True)
                     self._send(200, _json({"ok": True}))
                 else:
                     self._send(404, _json({"error": "acao desconhecida"}))
@@ -1037,11 +952,6 @@ class Handler(BaseHTTPRequestHandler):
 PERIODOS = ("dia", "24h", "7d", "semana", "mes", "geral")
 
 
-def _ids_da_conta(rt):
-    prof = (rt.profile or {}) if rt else {}
-    return ((prof.get("account") or {}).get("uuid"), (prof.get("organization") or {}).get("uuid"))
-
-
 def returns_period(q):
     """Retorno de cada conta: o que o uso dela custaria na API x o que se paga.
 
@@ -1053,12 +963,10 @@ def returns_period(q):
     fx = fx_rate()
     am = Ctx.accounts
     claude = am.claude_accounts()
-    por_ids, por_conta = {}, {}
+    por_ids = {}
     for a in claude:
-        acct, org = _ids_da_conta(am.runtime(a["id"]))
-        if acct:
-            por_ids[(acct, org)] = a["id"]
-            por_conta.setdefault(acct, a["id"])
+        if a.get("org"):
+            por_ids[a["org"]] = a["id"]
     mapa = Ctx.sessions.get()
     terminal = am.terminal_account if am.get(am.terminal_account) else accounts_mod.PRINCIPAL
     soma = {a["id"]: {"tokens": 0, "cost_usd": 0.0, "sessions": set(), "from_terminal": 0}
@@ -1069,9 +977,9 @@ def returns_period(q):
             dono = accounts_mod.PRINCIPAL
         else:
             ids = mapa.get(row["session"] or "")
-            dono = (por_ids.get(ids) or por_conta.get(ids[0])) if ids else None
+            dono = por_ids.get(ids[1]) if ids else None
             if ids and not dono:
-                # sessao de um app cuja conta nao esta conectada no painel
+                # sessao de um app cuja conta nao esta no painel
                 sem_conta["tokens"] += row["tokens"]; sem_conta["cost_usd"] += row["cost"]
                 continue
             if not dono:
@@ -1145,16 +1053,17 @@ def _hostname():
 
 DATA_DIR = os.environ.get("AI_USAGE_DATA_DIR", HERE)
 CONFIG_PATH = os.path.join(DATA_DIR, "config.json")  # recalculado em run()
-DEFAULTS = {"port": 8090, "refresh_seconds": 120, "currency": "BRL",
+DEFAULTS = {"port": 8090, "currency": "BRL",
             "credits_divisor": 100, "intended_hours": 2.0, "daily_days": 30,
-            "callback_port": 54545, "open_browser": True,
+            "open_browser": True,
             "usd_brl": None,  # None = cotacao automatica (AwesomeAPI, cache 1h)
             "subscription_brl": None,  # valor mensal da licenca (R$), p/ balanço
             "chatgpt_subscription_brl": None,  # assinatura ChatGPT; comparacao por uso da cota
             "plan": None,  # id da licenca (pro, max_5x, ...); None = usar a detectada
             # pasta compartilhada entre as maquinas da conta (Syncthing etc.);
             # None = so' esta maquina. machine_name None = nome do computador
-            "sync_dir": None, "machine_name": None}
+            "sync_dir": None, "machine_name": None,
+            "theme": "auto"}  # claro, escuro ou o do sistema
 
 
 def _local_dir():
@@ -1202,7 +1111,6 @@ def load_config():
             cfg.update(json.load(f))
     except (FileNotFoundError, json.JSONDecodeError):
         pass
-    cfg["refresh_seconds"] = POLL_SECONDS  # fixo; ignora valor antigo do arquivo
     return cfg
 
 
@@ -1237,30 +1145,6 @@ def _db_path():
     return path
 
 
-def _token_dir(db_path):
-    """O token OAuth fica junto do banco (pasta local do usuario), nao na pasta
-    do clone: o clone pode ser sincronizado entre maquinas e, no Windows, a
-    ACL herdada da pasta deixa outras contas lerem o arquivo. Um token.json
-    antigo na pasta do clone e' movido na primeira subida."""
-    if os.environ.get("AI_USAGE_DATA_DIR"):
-        return DATA_DIR
-    novo_dir = os.path.dirname(db_path)
-    novo = os.path.join(novo_dir, "token.json")
-    legado = os.path.join(HERE, "token.json")
-    if novo_dir != HERE and os.path.exists(legado) and not os.path.exists(novo):
-        try:
-            # copia + remove, nao rename: a pasta local costuma estar em outro
-            # disco (clone em E:, perfil em C:) e os.replace nao cruza volumes
-            shutil.copy2(legado, novo)
-            auth.protege_arquivo(novo)
-            os.remove(legado)
-            print(f"[auth] token.json movido de {HERE} para {novo_dir}")
-        except OSError as e:
-            print(f"[auth] nao consegui mover o token.json para {novo_dir}: {e}")
-            return HERE
-    return novo_dir
-
-
 def _migra_precos():
     """Os valores antigos (uma mensalidade por provedor, na config) viram o
     preco da conta principal do Claude e da conta do ChatGPT."""
@@ -1286,15 +1170,10 @@ def run(desktop=False, port=None, collect=True):
     Ctx.db_path = _db_path()
     Ctx.store = store_mod.Store(Ctx.db_path)
     Ctx.codex = codex_usage.CodexUsage(Ctx.db_path)
-    Ctx.token_store = auth.TokenStore(_token_dir(Ctx.db_path))
-    Ctx.token_path = Ctx.token_store.path
     print(f"[painel] banco em {Ctx.db_path}")
-    print(f"[painel] token em {Ctx.token_path}")
     print(f"[painel] config em {CONFIG_PATH}")
-    data_dir = os.path.dirname(Ctx.db_path)
-    Ctx.accounts = accounts_mod.AccountManager(data_dir, os.path.dirname(Ctx.token_path), Ctx)
-    Ctx.logins = accounts_mod.LoginBroker(int(Ctx.cfg.get("callback_port", 54545)),
-                                          _poll_account_now)
+    Ctx.data_dir = os.path.dirname(Ctx.db_path)
+    Ctx.accounts = accounts_mod.AccountManager(Ctx.data_dir, Ctx)
     Ctx.hw = hwmon.HardwareMonitor(HERE)
     _migra_precos()
     sync_dir = os.environ.get("AI_USAGE_SYNC_DIR") or Ctx.cfg.get("sync_dir")
@@ -1305,13 +1184,13 @@ def run(desktop=False, port=None, collect=True):
 
     def initialize():
         threading.Thread(target=Ctx.store.backfill_sessions, daemon=True).start()
-        Ctx.codex.scan()
-        Ctx.codex.refresh_limits(force=True)
-        if Ctx.sync:
-            Ctx.store.scan(log=lambda *a: None)
-            Ctx.sync.run_once(force=True)
-        poll_once()
-        threading.Thread(target=poller_loop, daemon=True).start()
+        threading.Thread(target=rede_loop, daemon=True).start()
+        try:
+            scan_once()
+            if Ctx.sync:
+                Ctx.sync.run_once(force=True)
+        except Exception as e:
+            print(f"[painel] primeira leitura incompleta: {e}")
         threading.Thread(target=scan_loop, daemon=True).start()
 
     if collect:
@@ -1324,8 +1203,8 @@ def run(desktop=False, port=None, collect=True):
     host = Ctx.cfg.get("host", "127.0.0.1")
     httpd = ThreadingHTTPServer((host, port), Handler)
     url = f"http://localhost:{port}"
-    print(f"[painel] rodando em {url}  (refresh={Ctx.cfg['refresh_seconds']}s)")
-    # so' abre o navegador no primeiro uso (ninguem conectou contas ainda);
+    print(f"[painel] rodando em {url}")
+    # so' abre o navegador no primeiro uso (o primeiro acesso nao foi concluido);
     # reinicios do servico nunca devem abrir guia no meio do trabalho
     if Ctx.cfg.get("open_browser") and not (Ctx.accounts and Ctx.accounts.onboarded):
         try:

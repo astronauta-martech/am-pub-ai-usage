@@ -22,7 +22,7 @@ import time
 CACHE_S = 60
 
 
-def _app_dirs():
+def app_dirs():
     home = os.path.expanduser("~")
     if sys.platform == "darwin":
         base = os.path.join(home, "Library", "Application Support")
@@ -31,7 +31,10 @@ def _app_dirs():
         return dirs
     if os.name == "nt":
         ap = os.environ.get("APPDATA", "")
-        return [os.path.join(ap, "Claude")] + glob.glob(os.path.join(ap, "Parall", "*"))
+        # instalado pela Microsoft Store, os dados ficam na pasta do pacote
+        loja = os.path.join(os.environ.get("LOCALAPPDATA", ""), "Packages", "Claude_*",
+                            "LocalCache", "Roaming", "Claude")
+        return [os.path.join(ap, "Claude")] + glob.glob(loja) + glob.glob(os.path.join(ap, "Parall", "*"))
     return [os.path.join(home, ".config", "Claude")]
 
 
@@ -46,7 +49,7 @@ class SessionMap:
             if time.time() - self._ts < CACHE_S:
                 return self._map
         m = {}
-        for d in _app_dirs():
+        for d in app_dirs():
             raiz = os.path.join(d, "claude-code-sessions")
             for fp in glob.glob(os.path.join(raiz, "*", "*", "local_*.json")):
                 partes = fp.split(os.sep)

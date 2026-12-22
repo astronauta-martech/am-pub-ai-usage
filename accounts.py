@@ -1,18 +1,14 @@
 """
-accounts.py — varias contas no mesmo painel.
+accounts.py — varias contas no mesmo painel, sem login.
 
-Cada conta do Claude tem o proprio token e o proprio estado de leitura (limite
-de 5h, 7 dias e por modelo sao da CONTA). O consumo de tokens continua sendo
-da MAQUINA: os registros do Claude Code nao dizem de qual conta veio cada uso.
+As contas do Claude aparecem sozinhas: cada aplicativo do Claude (o oficial e
+as copias por conta) e o Claude Code do terminal dizem, em arquivos locais, de
+qual organizacao e' o uso (limits.py). O painel so' guarda o que a pessoa
+escolheu: nome, valor da assinatura e aplicativo que abre a conta. O consumo de
+tokens continua sendo da MAQUINA.
 
-A conta "principal" e' a que ja existia antes (token.json na pasta de dados);
-ela continua usando o objeto Ctx do server.py como estado, entao Stream Deck,
-app nativo e testes antigos seguem funcionando sem mudar nada.
-
-O login de cada conta usa o mesmo PKCE de antes, mas com um "balcao" de logins
-pendentes: o link pode ser aberto no navegador padrao ou copiado e colado em
-outro perfil do Chrome. A volta cai em http://localhost:<callback_port>/callback
-desta maquina e o `state` diz de qual conta era.
+A conta "principal" usa o objeto Ctx do server.py como estado, entao Stream
+Deck, app nativo e testes antigos seguem funcionando sem mudar nada.
 """
 
 import json
@@ -24,36 +20,23 @@ import subprocess
 import sys
 import threading
 import time
-import urllib.parse
-
-import auth
 
 PRINCIPAL = "principal"
 # quem paga a assinatura: o retorno e' calculado sobre o valor informado,
 # seja ele o preco cheio, a parte subsidiada ou o que a empresa paga
 PRICE_KINDS = ("proprio", "subsidiado", "empresa")
 CODEX = "codex"
-LOGIN_TTL_S = 30 * 60
+# de quem e' a conta, aprendido dos arquivos locais (nunca digitado)
+IDENTIDADE = ("org", "acct", "email", "org_name", "plan")
 NOME_MAX = 40
 
 
 class Runtime:
     """Estado de leitura de uma conta Claude (mesmos campos do Ctx)."""
 
-    def __init__(self, token_store, aid=None):
+    def __init__(self, aid=None):
         self.id = aid
-        self.token_store = token_store
-        self.auth_connected = False
-        self.rate_limited = False
-        self.rate_limit_hits = 0
-        self.next_poll_at = 0.0
-        self.last_poll = None
-        self.last_error = None
-        self.last_error_detail = None
-        self.boot_retries = 0
-        self.profile = None
-        self.profile_ts = 0.0
-        self.ignored_logged = False
+        self.source = None   # "terminal" | "app": de onde veio a ultima leitura
 
 
 def _valor(v):
@@ -73,11 +56,10 @@ def _limpa_nome(nome, padrao):
 
 
 class AccountManager:
-    def __init__(self, data_dir, principal_token_dir, principal_runtime):
+    def __init__(self, data_dir, principal_runtime):
         self.data_dir = data_dir
         self.path = os.path.join(data_dir, "accounts.json")
         self._lock = threading.RLock()
-        self.principal_token_dir = principal_token_dir
         self.principal_runtime = principal_runtime
         self.runtimes = {}
         self.accounts = []
@@ -117,7 +99,8 @@ class AccountManager:
                            "extra_brl": _valor(a.get("extra_brl")),
                            "extra_month": a.get("extra_month"),
                            "price_kind": a.get("price_kind") if a.get("price_kind") in PRICE_KINDS else "proprio",
-                           "price_unknown": bool(a.get("price_unknown"))})
+                           "price_unknown": bool(a.get("price_unknown")),
+                           **{k: a.get(k) if isinstance(a.get(k), str) else None for k in IDENTIDADE}})
         # a principal e o Codex local sempre existem (podem so' ser renomeados)
         if PRINCIPAL not in vistos:
             limpos.insert(0, self._defaults()[0])
@@ -129,13 +112,16 @@ class AccountManager:
         self.onboarded = bool((data or {}).get("onboarded")) if isinstance(data, dict) else False
         ta = (data or {}).get("terminal_account") if isinstance(data, dict) else None
         self.terminal_account = ta if isinstance(ta, str) else PRINCIPAL
+        ig = (data or {}).get("ignored_orgs") if isinstance(data, dict) else None
+        self.ignored_orgs = [o for o in ig if isinstance(o, str)] if isinstance(ig, list) else []
 
     def save(self):
         with self._lock:
             tmp = self.path + ".tmp"
             with open(tmp, "w", encoding="utf-8") as f:
                 json.dump({"accounts": self.accounts, "onboarded": self.onboarded,
-                           "terminal_account": self.terminal_account},
+                           "terminal_account": self.terminal_account,
+                           "ignored_orgs": self.ignored_orgs},
                           f, indent=2, ensure_ascii=False)
             os.replace(tmp, self.path)
 
@@ -146,12 +132,7 @@ class AccountManager:
             self.runtimes[PRINCIPAL] = self.principal_runtime
             return self.principal_runtime
         if acc["id"] not in self.runtimes:
-            tdir = os.path.join(self.data_dir, "accounts", acc["id"])
-            store = auth.TokenStore(tdir)
-            # contas extras nunca pegam o login do Claude Code desta maquina
-            # (esse e' da principal); so' entram com login proprio
-            store.allow_bootstrap = False
-            self.runtimes[acc["id"]] = Runtime(store, acc["id"])
+            self.runtimes[acc["id"]] = Runtime(acc["id"])
         return self.runtimes[acc["id"]]
 
     # --- consultas ----------------------------------------------------------
@@ -170,13 +151,10 @@ class AccountManager:
 
     # --- mudancas -----------------------------------------------------------
 
-    def create(self, provider="claude", name=None):
-        if provider != "claude":
-            raise ValueError("por enquanto so' contas do Claude podem ser adicionadas")
+    def create(self, name=None):
         with self._lock:
             n = len(self.claude_accounts()) + 1
-            aid = "c-" + secrets.token_hex(3)
-            acc = {"id": aid, "provider": "claude",
+            acc = {"id": "c-" + secrets.token_hex(3), "provider": "claude",
                    "name": _limpa_nome(name, f"Claude {n}"), "app": None,
                    "created_at": time.strftime("%Y-%m-%dT%H:%M:%S")}
             # entra antes do Codex, depois das outras do Claude
@@ -184,6 +162,56 @@ class AccountManager:
                       default=-1) + 1
             self.accounts.insert(pos, acc)
             self._runtime_for(acc)
+            self.save()
+            return acc
+
+    def by_org(self, org):
+        return next((a for a in self.claude_accounts() if a.get("org") == org), None)
+
+    def account_for(self, src):
+        """Conta do painel para uma leitura {"org", "acct", "email", "app"...}.
+        A primeira que aparece e' a principal; outra organizacao vira conta nova.
+        Contas criadas em versoes com login ainda nao tem organizacao: a que
+        aponta para o mesmo aplicativo e' a dona; se nao der para saber, a
+        leitura espera a pessoa escolher em Configuracoes (devolve None)."""
+        with self._lock:
+            org = src.get("org")
+            if not org or org in self.ignored_orgs:
+                return None
+            acc = self.by_org(org)
+            if acc is None:
+                livres = [a for a in self.claude_accounts() if not a.get("org")]
+                nome_app = lambda a: os.path.splitext(os.path.basename(a.get("app") or ""))[0]
+                acc = next((a for a in livres if src.get("app") and nome_app(a) == src["app"]), None)
+                if acc is None and len(self.claude_accounts()) == 1 and livres:
+                    acc = livres[0]
+                if acc is None:
+                    if livres:
+                        return None
+                    acc = self.create(src.get("org_name") or src.get("app"))
+            novo = {k: src[k] for k in IDENTIDADE if src.get(k) and src[k] != acc.get(k)}
+            if novo:
+                acc.update(novo)
+                self.save()
+            return acc
+
+    def link(self, aid, org):
+        """A pessoa diz de qual conta encontrada vem o limite."""
+        with self._lock:
+            acc = self.get(aid)
+            if not acc or acc["provider"] != "claude":
+                raise KeyError(aid)
+            if org is not None and (not isinstance(org, str) or not re.fullmatch(r"[\w-]{8,64}", org)):
+                raise ValueError("conta encontrada invalida")
+            dona = self.by_org(org) if org else None
+            if dona and dona is not acc:
+                for k in IDENTIDADE:
+                    dona[k] = None
+            for k in IDENTIDADE:
+                acc[k] = None
+            acc["org"] = org
+            if org in self.ignored_orgs:
+                self.ignored_orgs.remove(org)
             self.save()
             return acc
 
@@ -219,14 +247,14 @@ class AccountManager:
     def remove(self, aid):
         with self._lock:
             if aid in (PRINCIPAL, CODEX):
-                raise ValueError("essa conta nao pode ser removida, so' desconectada")
+                raise ValueError("essa conta nao pode ser removida")
             acc = self.get(aid)
             if not acc:
                 raise KeyError(aid)
             self.accounts.remove(acc)
-            rt = self.runtimes.pop(aid, None)
-            if rt:
-                rt.token_store.clear()
+            self.runtimes.pop(aid, None)
+            if acc.get("org"):
+                self.ignored_orgs.append(acc["org"])  # senao ela voltaria sozinha
             self.save()
 
     def reorder(self, ids):
@@ -234,15 +262,6 @@ class AccountManager:
             pos = {aid: i for i, aid in enumerate(ids)}
             self.accounts.sort(key=lambda a: pos.get(a["id"], len(ids)))
             self.save()
-
-    def disconnect(self, aid):
-        rt = self.runtime(aid)
-        if not rt:
-            raise KeyError(aid)
-        rt.token_store.clear()
-        rt.auth_connected = False
-        rt.last_error = "Conta desconectada."
-        rt.next_poll_at = time.time() + 3600
 
 
 # --- aplicativos -------------------------------------------------------------
@@ -290,94 +309,3 @@ def open_app(path):
         os.startfile(path)  # noqa: S606 — caminho validado contra a lista acima
     else:
         raise ValueError("abrir aplicativo nao suportado neste sistema")
-
-
-# --- balcao de logins --------------------------------------------------------
-
-class LoginBroker:
-    """Varios logins pendentes ao mesmo tempo, um por conta, no mesmo
-    servidor de callback (porta fixa, que e' o que o OAuth aceita)."""
-
-    def __init__(self, port, on_success, log=print):
-        self.port = port
-        self.on_success = on_success
-        self.log = log
-        self.pending = {}   # state -> {account, verifier, redirect, ts}
-        self.status = {}    # account -> {"state": "waiting"|"ok"|"error", "msg"}
-        self._lock = threading.Lock()
-        self._server = None
-
-    def _ensure_server(self):
-        if self._server:
-            return
-        import http.server
-        broker = self
-
-        class H(http.server.BaseHTTPRequestHandler):
-            def log_message(self, *a):
-                pass
-
-            def do_GET(self):
-                parsed = urllib.parse.urlparse(self.path)
-                if parsed.path != "/callback":
-                    self.send_response(404)
-                    self.end_headers()
-                    return
-                qs = urllib.parse.parse_qs(parsed.query)
-                ok, msg = broker._finish((qs.get("state") or [None])[0],
-                                         (qs.get("code") or [None])[0],
-                                         (qs.get("error") or [None])[0])
-                self.send_response(200)
-                self.send_header("Content-Type", "text/html; charset=utf-8")
-                self.end_headers()
-                script = ("<script>setTimeout(function(){window.close()},1200)</script>"
-                          if ok else "")
-                self.wfile.write(
-                    ("<html><body style='font-family:-apple-system,sans-serif;padding:48px;"
-                     "background:#0b0d12;color:#f2f2f2'>"
-                     f"<h2>{msg}</h2><p style='opacity:.6'>Pode fechar esta aba e voltar ao painel.</p>"
-                     f"{script}</body></html>").encode("utf-8"))
-
-        self._server = http.server.ThreadingHTTPServer(("127.0.0.1", self.port), H)
-        threading.Thread(target=self._server.serve_forever, daemon=True).start()
-
-    def start(self, account_id, token_store):
-        with self._lock:
-            agora = time.time()
-            for st, p in list(self.pending.items()):
-                if agora - p["ts"] > LOGIN_TTL_S or p["account"] == account_id:
-                    self.pending.pop(st, None)
-            verifier, challenge = auth.make_pkce()
-            state = secrets.token_urlsafe(24)
-            redirect = f"http://localhost:{self.port}/callback"
-            self.pending[state] = {"account": account_id, "verifier": verifier,
-                                   "redirect": redirect, "ts": agora, "store": token_store}
-            self.status[account_id] = {"state": "waiting", "msg": None, "ts": agora}
-        self._ensure_server()
-        return auth.build_authorize_url(redirect, challenge, state)
-
-    def _finish(self, state, code, error):
-        with self._lock:
-            p = self.pending.pop(state, None) if state else None
-        if not p:
-            return False, "Este link de login expirou ou ja foi usado. Gere outro no painel."
-        aid = p["account"]
-        if error or not code:
-            self.status[aid] = {"state": "error", "msg": f"Login recusado: {error}", "ts": time.time()}
-            return False, "O login foi cancelado."
-        try:
-            new = auth.exchange_code(code, p["verifier"], p["redirect"], state=state)
-            p["store"].save(new["access_token"], new["refresh_token"], new["expires_at"],
-                            source="login")
-        except Exception as e:  # noqa: BLE001
-            self.status[aid] = {"state": "error", "msg": "Nao foi possivel concluir o login.",
-                                "ts": time.time()}
-            self.log(f"[login] {aid}: troca do codigo falhou: {type(e).__name__}")
-            return False, "Nao foi possivel concluir o login. Tente de novo pelo painel."
-        self.status[aid] = {"state": "ok", "msg": None, "ts": time.time()}
-        self.log(f"[login] conta {aid} conectada")
-        threading.Thread(target=self.on_success, args=(aid,), daemon=True).start()
-        return True, "Conta conectada."
-
-    def state_of(self, aid):
-        return self.status.get(aid)
